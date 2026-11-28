@@ -18,7 +18,7 @@ WORKDIR /runtime
 COPY migration-runtime/package.json migration-runtime/package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
 
-FROM gcr.io/distroless/nodejs24-debian13:nonroot@sha256:774b396818c5dbc4d9aba312b84d548045939ca6efdadc840a928f205116fc74
+FROM gcr.io/distroless/nodejs24-debian13:nonroot@sha256:774b396818c5dbc4d9aba312b84d548045939ca6efdadc840a928f205116fc74 AS migration005
 WORKDIR /app
 ARG SOURCE_REVISION
 LABEL org.opencontainers.image.revision=$SOURCE_REVISION
@@ -32,3 +32,12 @@ COPY --from=build --chown=nonroot:nonroot /app/migration-manifests/secure-guard-
 COPY --from=build --chown=nonroot:nonroot /app/scripts/readiness/verifySecureGuardMigrationManifest.cjs ./scripts/readiness/verifySecureGuardMigrationManifest.cjs
 USER nonroot
 CMD ["dist-secure-guard-migration/migrations/secure_guard_runner.js"]
+
+# Explicit build target only; default remains the 001-005 image.
+FROM migration005 AS migration006
+COPY --chown=nonroot:nonroot migrations/secure_guard/006_mfa_identity.sql ./migrations/secure_guard/
+COPY --chown=nonroot:nonroot migration-manifests/secure-guard-staging-001-006.json ./migration-manifests/secure-guard-staging-001-006.json
+RUN ["/nodejs/bin/node", "scripts/readiness/verifySecureGuardMigrationManifest.cjs", "migration-manifests/secure-guard-staging-001-006.json", "migrations/secure_guard", "true"]
+ENV SECURE_GUARD_MIGRATION_MANIFEST=/app/migration-manifests/secure-guard-staging-001-006.json
+
+FROM migration005 AS default

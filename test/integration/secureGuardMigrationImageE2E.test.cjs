@@ -17,7 +17,7 @@ function client(databaseName = 'postgres') {
   return new Client({ host, port, database: databaseName, user: 'postgres', password });
 }
 
-function runImage(overrides = {}) {
+function runImage(overrides = {}, targetImage = image) {
   const environment = {
     SECURE_GUARD_DB_MODE: 'dedicated',
     SECURE_GUARD_DB_HOST: host,
@@ -32,11 +32,11 @@ function runImage(overrides = {}) {
   };
   const args = ['run', '--rm', '--network', 'host', '--entrypoint', 'node'];
   for (const [key, value] of Object.entries(environment)) args.push('-e', `${key}=${value}`);
-  args.push(image, 'dist-secure-guard-migration/migrations/secure_guard_runner.js');
+  args.push(targetImage, 'dist-secure-guard-migration/migrations/secure_guard_runner.js');
   return spawnSync('docker', args, { encoding: 'utf8', timeout: 30000 });
 }
 
-test('dedicated migration image applies and safely replays exact 001-005', { timeout: 90000 }, async () => {
+test('dedicated migration images apply 001-005 and upgrade to 006 in owner-aligned fixture', { timeout: 150000 }, async () => {
   assert.equal(process.platform, 'linux');
   assert.equal(process.env.CI, 'true');
   assert.equal(process.env.SECURE_GUARD_MIGRATION_IMAGE_E2E_ENABLED, 'true');
@@ -61,7 +61,16 @@ test('dedicated migration image applies and safely replays exact 001-005', { tim
     await admin.query(`CREATE ROLE ${role} LOGIN NOINHERIT PASSWORD '${password}'`);
     await admin.query(`CREATE ROLE ${runtimeRole} LOGIN NOINHERIT PASSWORD '${password}'`);
     await admin.query(`CREATE ROLE ${overageRole} LOGIN NOINHERIT PASSWORD '${password}'`);
-    await admin.query(`CREATE DATABASE ${database} OWNER ${role}`);
+    await admin.query(`CREATE DATABASE ${database} OWNER postgres`);
+    const bootstrap = client(database);
+    await bootstrap.connect();
+    try {
+      await bootstrap.query(`REVOKE ALL ON DATABASE ${database} FROM PUBLIC`);
+      await bootstrap.query(`REVOKE ALL ON SCHEMA public FROM PUBLIC`);
+      await bootstrap.query(`GRANT CONNECT ON DATABASE ${database} TO ${role}, ${runtimeRole}, ${overageRole}`);
+      await bootstrap.query(`GRANT CREATE ON DATABASE ${database} TO ${role}`);
+      await bootstrap.query(`GRANT USAGE, CREATE ON SCHEMA public TO ${role}`);
+    } finally { await bootstrap.end(); }
 
     const wrongTarget = runImage({ SECURE_GUARD_DB_NAME: 'postgres' });
     assert.notEqual(wrongTarget.status, 0, 'wrong target must stop before database access');
@@ -97,6 +106,11 @@ test('dedicated migration image applies and safely replays exact 001-005', { tim
         ledger.rows.map((row) => row.sha256),
         approvedManifest.migrations.map((entry) => entry.sha256),
       );
+      // The real 005 warning does not mean schema USAGE was granted.
+      const missing = await migrated.query("SELECT has_schema_privilege($1,'public','USAGE') AS r, has_schema_privilege($2,'public','USAGE') AS o", [runtimeRole, overageRole]);
+      assert.deepEqual(missing.rows[0], { r: false, o: false });
+      // Replay the separately approved owner-side correction in this isolated fixture only.
+      await migrated.query(`GRANT USAGE ON SCHEMA public TO ${runtimeRole}, ${overageRole}`);
       const privilegeContract = await migrated.query(`SELECT
         has_schema_privilege($1, 'public', 'USAGE') AS runtime_usage,
         has_table_privilege($1, 'public.portal_users', 'SELECT') AS runtime_users_select,
@@ -115,6 +129,32 @@ test('dedicated migration image applies and safely replays exact 001-005', { tim
         overage_users_select: false,
         overage_alert_delete: false,
       });
+
+      const image006 = 'secure-guard-migration-ci:006';
+      const manifest006 = '/app/migration-manifests/secure-guard-staging-001-006.json';
+      const denied = runImage({ SECURE_GUARD_MIGRATION_MANIFEST: manifest006 }, image006);
+      assert.notEqual(denied.status, 0, 'general migration approval cannot authorize 006');
+      const wrongRoute = runImage({ SECURE_GUARD_MIGRATION_MANIFEST: manifest006,
+        SECURE_GUARD_MFA_STAGING_006_APPROVED: 'true' }, image006);
+      assert.notEqual(wrongRoute.status, 0, 'real route cannot use isolated fixture port');
+      const before006 = await migrated.query('SELECT filename, sha256 FROM secure_guard_schema_migrations ORDER BY filename');
+      assert.deepEqual(before006.rows, ledger.rows);
+      const apply006 = runImage({
+        SECURE_GUARD_MIGRATION_MANIFEST: manifest006, SECURE_GUARD_MFA_OFFLINE_006: 'true',
+        CI: 'true', NODE_ENV: 'test',
+      }, image006);
+      assert.equal(apply006.status, 0, `006 image must pass on isolated fixture: ${apply006.stderr}`);
+      assert.match(apply006.stdout, /applied: 006_mfa_identity\.sql/);
+      assert.match(apply006.stdout, /skip verified: 005_runtime_overage_privileges\.sql/);
+      const after006 = await migrated.query('SELECT filename, sha256 FROM secure_guard_schema_migrations ORDER BY filename');
+      assert.deepEqual(after006.rows, require('../../migration-manifests/secure-guard-staging-001-006.json').migrations.map(({filename,sha256}) => ({filename,sha256})));
+      const acl006 = await migrated.query(`SELECT bool_and(
+        has_table_privilege($1,t,p) = (p IN ('SELECT','INSERT','UPDATE','DELETE'))
+        AND NOT has_table_privilege($2,t,p)
+        AND NOT has_table_privilege($1,t,p || ' WITH GRANT OPTION')
+      ) AS ok FROM unnest(ARRAY['public.secure_guard_mfa_settings','public.secure_guard_mfa_challenges','public.secure_guard_mfa_recovery_codes']) AS tables(t)
+      CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER']) AS privileges(p)`, [runtimeRole, overageRole]);
+      assert.equal(acl006.rows[0].ok, true);
     } finally {
       await migrated.end();
     }
