@@ -35,9 +35,13 @@ async function main(): Promise<void> {
   if (process.env.SECURE_GUARD_MIGRATION_TARGET_CONFIRMATION !== targetConfirmation) {
     throw new Error('Secure Guard migration target confirmation mismatch');
   }
-  // Migration 006 is an OFFLINE-only artifact. No Cloud SQL socket, deployed Job,
-  // or remote database can run it even with the general migration approval flag.
+  // The existing CI path stays isolated. Real Staging 006 has its own explicit approval,
+  // never inferred from the general migration approval or from the 005 execution.
   const offlineMfa = process.env.SECURE_GUARD_MFA_OFFLINE_006 === 'true';
+  const stagingMfa = process.env.SECURE_GUARD_MFA_STAGING_006_APPROVED === 'true';
+  const manifest006 = path.basename(process.env.SECURE_GUARD_MIGRATION_MANIFEST ?? '') ===
+    'secure-guard-staging-001-006.json';
+  if (offlineMfa && stagingMfa) throw new Error('Conflicting Secure Guard MFA migration approvals');
   if (offlineMfa) {
     if (process.env.CI !== 'true' || process.env.NODE_ENV !== 'test'
       || process.env.SECURE_GUARD_DB_HOST !== '127.0.0.1'
@@ -46,8 +50,17 @@ async function main(): Promise<void> {
       || path.basename(process.env.SECURE_GUARD_MIGRATION_MANIFEST ?? '') !== 'secure-guard-staging-001-006.json') {
       throw new Error('Secure Guard MFA migration 006 is permitted only on isolated CI PostgreSQL 16');
     }
-  } else if (path.basename(process.env.SECURE_GUARD_MIGRATION_MANIFEST ?? '') === 'secure-guard-staging-001-006.json') {
-    throw new Error('Secure Guard MFA 006 requires explicit offline CI-only guard');
+  } else if (stagingMfa) {
+    if (!manifest006 || process.env.NODE_ENV !== 'production'
+      || process.env.CI === 'true'
+      || process.env.SECURE_GUARD_DB_HOST !== '127.0.0.1'
+      || process.env.SECURE_GUARD_DB_PORT !== '5432'
+      || !!process.env.SECURE_GUARD_DB_SOCKET_PATH
+      || process.env.CLOUD_SQL_PROXY_ADMIN_URL !== 'http://127.0.0.1:9091/quitquitquit') {
+      throw new Error('Secure Guard MFA 006 requires the approved Staging proxy configuration');
+    }
+  } else if (manifest006) {
+    throw new Error('Secure Guard MFA 006 requires explicit offline CI-only guard or separate Staging approval');
   }
   const settings = readSecureGuardDatabaseSettings(process.env, 'migration');
   if (!settings) throw new Error('Secure Guard migration requires a dedicated database');
@@ -88,6 +101,22 @@ async function main(): Promise<void> {
     }
     await client.query('SELECT pg_advisory_lock($1::bigint)', ['6004588700000105']);
     locked = true;
+    if (stagingMfa) {
+      // No DDL on the real 006 path until all five existing checksums and the
+      // effective schema access repaired after 005 have been verified.
+      const expected = JSON.parse(fs.readFileSync(manifestPath, 'utf8')).migrations.slice(0, 5);
+      const ledger = await client.query('SELECT filename, sha256 FROM secure_guard_schema_migrations ORDER BY filename');
+      if (JSON.stringify(ledger.rows) !== JSON.stringify(expected.map((entry: {filename: string; sha256: string}) =>
+        ({ filename: entry.filename, sha256: entry.sha256 })))) {
+        throw new Error('Secure Guard Staging 006 requires the exact applied 001-005 ledger');
+      }
+      const boundary = await client.query<{ ok: boolean }>(`SELECT bool_and(
+        has_schema_privilege(r, 'public', 'USAGE')
+        AND NOT has_schema_privilege(r, 'public', 'CREATE')
+        AND NOT has_schema_privilege(r, 'public', 'USAGE WITH GRANT OPTION')
+      ) AS ok FROM unnest(ARRAY['secure_guard_runtime_staging','secure_guard_overage_staging']) AS roles(r)`);
+      if (boundary.rows[0]?.ok !== true) throw new Error('Secure Guard Staging 006 schema boundary mismatch');
+    }
     await client.query(`
       CREATE TABLE IF NOT EXISTS secure_guard_schema_migrations (
         filename TEXT PRIMARY KEY,
@@ -120,6 +149,15 @@ async function main(): Promise<void> {
       await client.query('BEGIN');
       try {
         await client.query(sql);
+        if (filename === '006_mfa_identity.sql') {
+          const rights = await client.query<{ ok: boolean }>(`SELECT bool_and(
+            has_table_privilege('secure_guard_runtime_staging', t, p) = (p IN ('SELECT','INSERT','UPDATE','DELETE'))
+            AND NOT has_table_privilege('secure_guard_overage_staging', t, p)
+            AND NOT has_table_privilege('secure_guard_runtime_staging', t, p || ' WITH GRANT OPTION')
+          ) AS ok FROM unnest(ARRAY['public.secure_guard_mfa_settings','public.secure_guard_mfa_challenges','public.secure_guard_mfa_recovery_codes']) AS tables(t)
+          CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER']) AS privileges(p)`);
+          if (rights.rows[0]?.ok !== true) throw new Error('Secure Guard MFA 006 effective privilege mismatch');
+        }
         await client.query('INSERT INTO secure_guard_schema_migrations (filename, sha256) VALUES ($1, $2)', [filename, sha256]);
         await client.query('COMMIT');
       } catch (error) {
