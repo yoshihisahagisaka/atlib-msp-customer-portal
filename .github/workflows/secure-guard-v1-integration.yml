@@ -12,6 +12,7 @@ on:
       - fix/secure-guard-app-deps-security-20261128
       - chore/secure-guard-app-base-digest-20261128
       - fix/sg-app-gcp-scan-cves-20261128
+      - fix/sg-migration-distroless-pinned-20261128
     paths:
       - 'src/**'
       - 'test/**'
@@ -19,6 +20,8 @@ on:
       - 'migrations/secure_guard_runner.ts'
       - 'migration-runtime/**'
       - 'migration-manifests/secure-guard-staging-001-005.json'
+      - 'migration-manifests/secure-guard-staging-001-006.json'
+      - 'cloudbuild.secure-guard-migration.yaml'
       - 'Dockerfile'
       - 'Dockerfile.secure-guard-migration'
       - 'scripts/readiness/verifySecureGuardMigrationManifest.cjs'
@@ -37,6 +40,7 @@ on:
       - chore/secure-guard-app-base-digest-20261128
       - fix/sg-app-gcp-scan-cves-20261128
       - fix/sg-migration-distroless-pinned-20261128
+      - feat/sg-staging-mfa-006-candidate-20261129
 
 permissions:
   contents: read
@@ -115,6 +119,11 @@ jobs:
           docker build --file Dockerfile.secure-guard-migration
           --build-arg SOURCE_REVISION=${{ env.REVIEWED_SHA }}
           --tag secure-guard-migration-ci:current .
+      - name: Build explicit 006 candidate image
+        run: >-
+          docker build --file Dockerfile.secure-guard-migration --target migration006
+          --build-arg SOURCE_REVISION=${{ env.REVIEWED_SHA }}
+          --tag secure-guard-migration-ci:006 .
       - name: Isolated PG16 migration and role-boundary acceptance
         run: npm run test:secure-guard-db-e2e
         env:
@@ -132,7 +141,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          grep -Fxq 'FROM gcr.io/distroless/nodejs24-debian13:nonroot@sha256:774b396818c5dbc4d9aba312b84d548045939ca6efdadc840a928f205116fc74' Dockerfile.secure-guard-migration
+          grep -Fxq 'FROM gcr.io/distroless/nodejs24-debian13:nonroot@sha256:774b396818c5dbc4d9aba312b84d548045939ca6efdadc840a928f205116fc74 AS migration005' Dockerfile.secure-guard-migration
           label="$(docker image inspect secure-guard-migration-ci:current --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')"
           [[ "$label" == "$REVIEWED_SHA" ]]
           docker run --rm --network none --entrypoint node secure-guard-migration-ci:current -e '
@@ -321,7 +330,7 @@ jobs:
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
         with:
           scan-type: image
-          image-ref: secure-guard-migration-ci:current
+          image-ref: secure-guard-migration-ci:006
           format: json
           output: secure-guard-migration-image-vulnerabilities.json
           severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
