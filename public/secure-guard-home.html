@@ -7,7 +7,7 @@
   <link rel="stylesheet" href="/css/style.css">
 </head>
 <body>
-<main class="page sg-home-page">
+<main id="sg-home-view" class="page sg-home-page">
   <header class="sg-home-header">
     <div>
       <p class="sg-home-brand">atLIB Secure Guard</p>
@@ -108,17 +108,7 @@
         <button class="btn" type="submit">招待する</button>
       </form>
       <p id="customer-invitation-status" role="status"></p>
-      <section id="mfa-reset-panel" hidden aria-label="利用者のMFA再設定">
-        <h3>MFAの再設定</h3>
-        <p id="mfa-reset-target"></p>
-        <p>対象者のMFAを再設定するには、管理者ご自身のMFAによる再認証が必要です。対象者の既存ログインも無効になります。</p>
-        <form id="mfa-reauth-form">
-          <label>管理者の6桁認証コード<input id="mfa-reauth-code" type="text" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" autocomplete="one-time-code" required></label>
-          <button type="submit" class="btn btn-danger">再認証してMFA再設定</button>
-        </form>
-        <button id="mfa-reset-cancel" type="button" class="btn btn-secondary">キャンセル</button>
-        <p id="mfa-reset-status" role="status"></p>
-      </section>
+
     </section>
     <details class="card sg-home-help">
       <summary>導入・運用のご案内</summary>
@@ -134,6 +124,22 @@
       <p>請求額・確定利用数量は本画面には表示していません。契約や解約はatLIB担当者へご相談ください。</p>
     </details>
   </div>
+</main>
+<main id="mfa-reset-panel" class="page sg-auth-page" hidden aria-labelledby="mfa-reset-heading">
+  <section class="card sg-auth-card">
+    <p class="sg-home-brand">atLIB Secure Guard</p>
+    <h1 id="mfa-reset-heading" tabindex="-1">MFAの再設定</h1>
+    <p class="info-message">再設定するユーザー</p>
+    <p id="mfa-reset-target" class="sg-auth-target"></p>
+    <p>管理者ご自身の認証コードを入力してください。再設定が完了すると、対象者の既存ログインは無効になります。</p>
+    <p id="mfa-reset-status" role="status" aria-live="polite"></p>
+    <form id="mfa-reauth-form" hidden>
+      <label for="mfa-reauth-code">管理者の6桁認証コード</label>
+      <input id="mfa-reauth-code" type="text" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" autocomplete="one-time-code" required>
+      <button type="submit" class="btn btn-danger">認証してMFAを再設定する</button>
+    </form>
+    <button id="mfa-reset-cancel" type="button" class="btn btn-secondary">キャンセル</button>
+  </section>
 </main>
 <script src="/js/secureGuardHome.js"></script>
 </body>
