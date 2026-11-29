@@ -470,3 +470,6 @@ label {
 .sg-auth-card #mfa-recovery-form { margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid var(--color-border); }
 .sg-auth-card #mfa-backup-codes { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.95rem; }
 .sg-auth-card input[autocomplete="one-time-code"] { letter-spacing: 0.2em; }
+
+.sg-auth-setup-steps { margin: 0.75rem 0 1rem; padding-inline-start: 1.5rem; line-height: 1.65; }
+.sg-auth-setup-steps li + li { margin-top: 0.5rem; }
