@@ -244,3 +244,41 @@ test('existing MFA pages and scripts expose only the recovery/reset controls and
     }));
   }
 });
+
+
+test('authentication pages use two explicit choices and a locally bundled QR encoder', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const vm = require('node:vm');
+  const { createHash } = require('node:crypto');
+  const root = path.join(__dirname, '..');
+  for (const name of ['login', 'accept']) {
+    const html = fs.readFileSync(path.join(root, 'public', 'secure-guard-' + name + '.html'), 'utf8');
+    assert.match(html, /class="page sg-auth-page"/);
+    assert.match(html, /type="submit" name="method" value="totp"/);
+    assert.match(html, /type="submit" name="method" value="email"/);
+    assert.doesNotMatch(html, /<select id="mfa-method"/);
+    assert.match(html, /id="mfa-qr"/);
+    assert.match(html, /id="mfa-manual-key"/);
+    assert.match(html, /id="mfa-copy-key"/);
+    assert.match(html, /<script src="\/js\/vendor\/qrcode-generator-2\.0\.4\.js"><\/script>/);
+    assert.doesNotMatch(html, /<script[^>]+src="https?:/);
+  }
+  const vendor = fs.readFileSync(path.join(root, 'public/js/vendor/qrcode-generator-2.0.4.js'));
+  const gitBlob = createHash('sha1').update('blob ' + vendor.length + '\0').update(vendor).digest('hex');
+  assert.equal(gitBlob, 'df13f829bf41f36b82f0ed85751ed3b4c39cfeb8');
+  const sandbox = vm.createContext({});
+  vm.runInContext(vendor.toString('utf8'), sandbox);
+  const qr = sandbox.qrcode(0, 'M');
+  qr.addData('otpauth://totp/Synthetic%3Atest%40example.test?secret=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&issuer=Synthetic&algorithm=SHA1&digits=6&period=30', 'Byte');
+  qr.make();
+  const n = qr.getModuleCount();
+  assert.ok(n >= 21 && (n - 17) % 4 === 0);
+  assert.equal(qr.isDark(0, 0), true);
+  assert.equal(qr.isDark(1, 1), false);
+  const js = fs.readFileSync(path.join(root, 'public/js/secureGuard.js'), 'utf8');
+  assert.match(js, /event\.submitter\?\.value/);
+  assert.match(js, /qr\.addData\(otpauthUrl, 'Byte'\)/);
+  assert.match(js, /navigator\.clipboard\.writeText\(key\)/);
+  assert.match(js, /clearMfaSetup\(\);/);
+});
