@@ -11,9 +11,13 @@
         </div>
       </form>
       <section id="mfa-totp-details" hidden aria-label="認証アプリの登録">
-        <p id="mfa-qr-instructions">認証アプリでQRコードを読み取ってください。</p>
+        <ol class="sg-auth-setup-steps">
+          <li id="mfa-qr-instructions">認証アプリを開き、下のQRコードを読み取ってください。</li>
+          <li>認証アプリに「atLIB Secure Guard」という名前で登録されます。</li>
+          <li>「atLIB Secure Guard」に表示される6桁のコードを下の入力欄に入力してください。</li>
+        </ol>
         <canvas id="mfa-qr" hidden aria-label="認証アプリ登録用QRコード"></canvas>
-        <p>スマートフォン1台で登録する場合は、認証アプリに以下のキーを手動入力してください（時間ベース）。</p>
+        <p>QRコードを読み取れない場合（スマートフォン1台で登録する場合など）は、認証アプリに「atLIB Secure Guard」という名前で、以下のキーを手動登録してください（時間ベース）。</p>
         <code id="mfa-manual-key" class="sg-auth-key"></code>
         <button id="mfa-copy-key" type="button" class="btn btn-secondary">登録キーをコピー</button>
         <p id="mfa-copy-status" role="status"></p>
