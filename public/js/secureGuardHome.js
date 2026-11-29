@@ -16,6 +16,7 @@ let sgHomeMfaResetTarget = null;
 let sgHomeMfaReauthToken = null;
 let sgHomeMfaResetScope = null;
 let sgHomeMfaResetBusy = false;
+let sgHomeMfaResetCompleted = false;
 
 async function sgHomeFetch(path, options = {}) {
   const headers = { ...(options.headers || {}) };
@@ -203,6 +204,66 @@ async function sgHomeLoadInventory() {
   }
 }
 
+// This is a normal full-page view, not a popup. Proof stays in memory only.
+function sgHomeSetResetBusy(busy) {
+  sgHomeMfaResetBusy = busy;
+  sgHomeNode('mfa-reset-cancel').disabled = busy;
+  sgHomeNode('mfa-reauth-form').querySelector('button[type="submit"]').disabled = busy;
+}
+
+function sgHomeCloseResetView(restoreFocus = true) {
+  sgHomeMfaResetTarget = null;
+  sgHomeMfaReauthToken = null;
+  sgHomeMfaResetScope = null;
+  sgHomeMfaResetCompleted = false;
+  sgHomeNode('mfa-reauth-code').value = '';
+  sgHomeNode('mfa-reauth-form').hidden = true;
+  sgHomeNode('mfa-reset-panel').hidden = true;
+  sgHomeNode('sg-home-view').hidden = false;
+  sgHomeStatus('mfa-reset-target', '');
+  sgHomeStatus('mfa-reset-status', '');
+  sgHomeStatus('mfa-reset-cancel', 'キャンセル');
+  if (restoreFocus) sgHomeNode('refresh-memberships').focus();
+}
+
+async function sgHomeOpenResetView(member) {
+  if (sgHomeMembership?.role !== 'org_admin' || sgHomeMfaResetBusy
+    || sgHomeUnknownMfaResets.has(member.id)) return;
+  const scope = sgHomeMembership.membershipId;
+  sgHomeMfaResetTarget = member.id;
+  sgHomeMfaResetScope = scope;
+  sgHomeMfaReauthToken = null;
+  sgHomeMfaResetCompleted = false;
+  sgHomeNode('mfa-reauth-code').value = '';
+  sgHomeNode('mfa-reauth-form').hidden = true;
+  sgHomeStatus('mfa-reset-cancel', 'キャンセル');
+  sgHomeStatus('mfa-reset-target', member.email);
+  sgHomeStatus('mfa-reset-status', '管理者の再認証を開始しています。');
+  sgHomeNode('sg-home-view').hidden = true;
+  sgHomeNode('mfa-reset-panel').hidden = false;
+  window.scrollTo(0, 0);
+  sgHomeNode('mfa-reset-heading').focus();
+  sgHomeSetResetBusy(true);
+  try {
+    const proof = await sgHomeFetch('/auth/mfa/reauth/start', { method: 'POST', body: '{}' });
+    if (sgHomeMfaResetScope !== scope || sgHomeMembership?.membershipId !== scope
+      || sgHomeMfaResetTarget !== member.id) return;
+    if (typeof proof?.challengeToken !== 'string' || !['totp', 'email'].includes(proof.method)) {
+      throw new Error('MFA_REAUTH_UNAVAILABLE');
+    }
+    sgHomeMfaReauthToken = proof.challengeToken;
+    sgHomeNode('mfa-reauth-form').hidden = false;
+    sgHomeStatus('mfa-reset-status', proof.method === 'email'
+      ? '管理者の登録済みメールアドレスに送信した6桁のコードを入力してください。有効期限は5分です。'
+      : '認証アプリを開いて6桁のコードを確認し、この画面に戻って入力してください。有効期限は5分です。');
+  } catch {
+    sgHomeStatus('mfa-reset-status', '再認証を開始できませんでした。利用者管理へ戻って確認してください。');
+    sgHomeStatus('mfa-reset-cancel', '利用者管理へ戻る');
+  } finally {
+    sgHomeSetResetBusy(false);
+  }
+}
+
 function sgHomeRenderMemberships(memberships) {
   const isAdmin = sgHomeMembership?.role === 'org_admin';
   sgHomeNode('administrator-guidance').hidden = !isAdmin;
@@ -245,27 +306,7 @@ function sgHomeRenderMemberships(memberships) {
       reset.className = 'btn btn-secondary btn-small';
       reset.textContent = 'MFAを再設定';
       reset.disabled = unknown || member.status !== 'active' || sgHomeUnknownMfaResets.has(member.id);
-      reset.addEventListener('click', async () => {
-        if (!sgHomeMembership || sgHomeMembership.role !== 'org_admin' || sgHomeMfaResetBusy
-          || sgHomeUnknownMfaResets.has(member.id)) return;
-        if (!window.confirm(`${member.email} のMFAを再設定しますか？対象者の既存ログインは無効になります。`)) return;
-        sgHomeMfaResetBusy = true;
-        sgHomeStatus('mfa-reset-status', '管理者の再認証を開始しています。');
-        try {
-          const proof = await sgHomeFetch('/auth/mfa/reauth/start', { method: 'POST', body: '{}' });
-          sgHomeMfaResetTarget = member.id;
-          sgHomeMfaResetScope = sgHomeMembership.membershipId;
-          sgHomeMfaReauthToken = proof.challengeToken;
-          sgHomeNode('mfa-reset-panel').hidden = false;
-          sgHomeNode('mfa-reauth-code').value = '';
-          sgHomeStatus('mfa-reset-target', `${member.email}：管理者の認証コードを入力してください。`);
-          sgHomeStatus('mfa-reset-status', proof.method === 'email'
-            ? '管理者の登録済みメールアドレスへ認証コードを送信しました。'
-            : '管理者の認証アプリに表示されるコードを入力してください。');
-        } catch {
-          sgHomeStatus('mfa-reset-status', '再認証を開始できませんでした。管理者権限・メール配送をご確認ください。');
-        } finally { sgHomeMfaResetBusy = false; }
-      });
+      reset.addEventListener('click', () => sgHomeOpenResetView(member));
       actions.append(update, revoke, reset);
       row.append(actions);
     }
@@ -316,11 +357,7 @@ function sgHomeSelectMembership(membership) {
   ++sgHomeInventorySequence; ++sgHomeMembershipSequence;
   sgHomeInvitationAttempted = false;
   sgHomeUnknownMemberActions.clear();
-  sgHomeMfaResetTarget = null;
-  sgHomeMfaReauthToken = null;
-  sgHomeMfaResetScope = null;
-  sgHomeNode('mfa-reset-panel').hidden = true;
-  sgHomeStatus('mfa-reset-status', '');
+  sgHomeCloseResetView(false);
   sgHomeNode('customer-invitation-form').querySelector('button[type="submit"]').disabled = false;
   sgHomeStatus('customer-invitation-status', '');
   sgHomeStatus('organization-name', membership.organizationName);
@@ -338,47 +375,51 @@ function sgHomeSelectMembership(membership) {
 
 sgHomeNode('mfa-reset-cancel').addEventListener('click', () => {
   if (sgHomeMfaResetBusy) return;
-  sgHomeMfaResetTarget = null;
-  sgHomeMfaReauthToken = null;
-  sgHomeMfaResetScope = null;
-  sgHomeNode('mfa-reauth-code').value = '';
-  sgHomeNode('mfa-reset-panel').hidden = true;
-  sgHomeStatus('mfa-reset-status', '');
+  const completed = sgHomeMfaResetCompleted;
+  sgHomeCloseResetView();
+  if (completed) sgHomeStatus('membership-status', 'MFAの再登録待ちに変更しました。');
 });
 
 sgHomeNode('mfa-reauth-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   if (!sgHomeMfaResetTarget || !sgHomeMfaReauthToken || sgHomeMfaResetBusy
-    || sgHomeMfaResetScope !== sgHomeMembership?.membershipId) return;
+    || sgHomeMfaResetScope !== sgHomeMembership?.membershipId
+    || sgHomeUnknownMfaResets.has(sgHomeMfaResetTarget)) return;
   const memberId = sgHomeMfaResetTarget;
+  const scope = sgHomeMfaResetScope;
   const proof = sgHomeMfaReauthToken;
   const code = sgHomeNode('mfa-reauth-code').value;
-  const button = event.target.querySelector('button[type="submit"]');
-  sgHomeMfaResetBusy = true;
-  button.disabled = true;
+  sgHomeSetResetBusy(true);
   try {
     await sgHomeFetch('/auth/mfa/reauth/verify', {
       method: 'POST', body: JSON.stringify({ challengeToken: proof, code }),
     });
-    // Re-verification and reset are two separate calls. As soon as the reset
-    // is sent, an uncertain response must never trigger a second reset.
+    if (scope !== sgHomeMembership?.membershipId || scope !== sgHomeMfaResetScope
+      || memberId !== sgHomeMfaResetTarget || proof !== sgHomeMfaReauthToken) return;
+    // As soon as the reset is sent, an uncertain response must never trigger a second reset.
     sgHomeUnknownMfaResets.add(memberId);
     sgHomeStatus('mfa-reset-status', '再認証が完了しました。対象者のMFAを再設定しています。');
     await sgHomeFetch(`/memberships/${encodeURIComponent(memberId)}/mfa/reset`, {
       method: 'POST', body: JSON.stringify({ reauthChallengeToken: proof }),
     });
+    sgHomeMfaResetCompleted = true;
+    sgHomeStatus('mfa-reset-status', 'MFAの再設定が完了しました。対象者は次回ログイン時にMFAを登録し直してください。');
+    await sgHomeLoadMemberships();
+  } catch (error) {
+    sgHomeStatus('mfa-reset-status', error.message === 'MFA_REAUTH_DENIED'
+      && !sgHomeUnknownMfaResets.has(memberId)
+      ? '管理者の認証コードを確認できませんでした。利用者管理へ戻り、新しい認証コードでやり直してください。'
+      : '再認証またはリセットの結果を確定できません。同じ操作を再送せず、管理者に確認してください。');
+    if (sgHomeUnknownMfaResets.has(memberId)) await sgHomeLoadMemberships();
+  } finally {
     sgHomeMfaResetTarget = null;
     sgHomeMfaReauthToken = null;
-    sgHomeNode('mfa-reset-panel').hidden = true;
-    sgHomeStatus('membership-status', 'MFAの再登録待ちに変更しました。本人通知が届かない場合は管理者が個別にご案内ください。');
-    await sgHomeLoadMemberships();
-  } catch {
-    sgHomeStatus('mfa-reset-status',
-      '再認証またはリセットの結果を確定できません。同じ操作を再送せず、管理者に確認してください。');
-  } finally {
+    sgHomeMfaResetScope = null;
     sgHomeNode('mfa-reauth-code').value = '';
-    sgHomeMfaResetBusy = false;
-    button.disabled = sgHomeMfaResetTarget === null;
+    sgHomeNode('mfa-reauth-form').hidden = true;
+    sgHomeStatus('mfa-reset-cancel', '利用者管理へ戻る');
+    sgHomeSetResetBusy(false);
+    sgHomeNode('mfa-reset-heading').focus();
   }
 });
 
