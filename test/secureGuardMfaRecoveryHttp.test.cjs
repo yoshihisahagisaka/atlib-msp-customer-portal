@@ -261,6 +261,8 @@ test('authentication pages use two explicit choices and a locally bundled QR enc
     assert.match(html, /id="mfa-qr"/);
     assert.match(html, /id="mfa-manual-key"/);
     assert.match(html, /id="mfa-copy-key"/);
+    assert.match(html, /<ol class="sg-auth-setup-steps">\s*<li id="mfa-qr-instructions">認証アプリを開き、下のQRコードを読み取ってください。<\/li>\s*<li>認証アプリに「atLIB Secure Guard」という名前で登録されます。<\/li>\s*<li>「atLIB Secure Guard」に表示される6桁のコードを下の入力欄に入力してください。<\/li>/);
+
     assert.match(html, /<script src="\/js\/vendor\/qrcode-generator-2\.0\.4\.js"><\/script>/);
     assert.doesNotMatch(html, /<script[^>]+src="https?:/);
   }
