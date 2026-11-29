@@ -16,11 +16,12 @@ export interface CustomerApplicationSummary {
 export class Mailer {
   private readonly transporter: Transporter;
 
-  constructor(private readonly config: Config['smtp']) {
+  constructor(private readonly config: Config['smtp'], requireTls = false) {
     this.transporter = nodemailer.createTransport({
       host: config.host,
       port: config.port,
       secure: false, // 587 + STARTTLS（Google Workspace SMTPリレーの標準構成）
+      ...(requireTls ? { requireTLS: true, connectionTimeout: 10000, greetingTimeout: 10000, socketTimeout: 15000 } : {}),
       auth: {
         user: config.user,
         pass: config.password,

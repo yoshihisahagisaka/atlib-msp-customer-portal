@@ -13,6 +13,7 @@ on:
       - chore/secure-guard-app-base-digest-20261128
       - fix/sg-app-gcp-scan-cves-20261128
       - fix/sg-migration-distroless-pinned-20261128
+      - feat/sg-staging-mfa-006-candidate-20261129
     paths:
       - 'src/**'
       - 'test/**'
@@ -41,6 +42,7 @@ on:
       - fix/sg-app-gcp-scan-cves-20261128
       - fix/sg-migration-distroless-pinned-20261128
       - feat/sg-staging-mfa-006-candidate-20261129
+      - feat/sg-staging-mfa-app-20261129
 
 permissions:
   contents: read
