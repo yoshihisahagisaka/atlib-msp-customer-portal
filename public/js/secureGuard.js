@@ -77,12 +77,12 @@ function renderMfaSetup(otpauthUrl) {
         if (qr.isDark(row, col)) ctx.fillRect((col + quiet) * scale, (row + quiet) * scale, scale, scale);
       }
     }
-    instructions.textContent = '認証アプリでQRコードを読み取ってください。';
+    instructions.textContent = '認証アプリを開き、下のQRコードを読み取ってください。';
     canvas.hidden = false;
   } catch {
     canvas.width = canvas.height = 0;
     canvas.hidden = true;
-    instructions.textContent = 'QRコードを表示できません。下の登録キーを手動で入力してください。';
+    instructions.textContent = 'QRコードを表示できません。下の登録キーを認証アプリに手動登録してください。';
   }
 }
 
@@ -230,7 +230,7 @@ if (mfaMethodForm) mfaMethodForm.addEventListener('submit', async (event) => {
     document.getElementById('mfa-code-form').hidden = false;
     if (method === 'totp') {
       renderMfaSetup(result.otpauthUrl);
-      document.getElementById('mfa-instructions').textContent = '登録した認証アプリの6桁のコードを入力してください。';
+      document.getElementById('mfa-instructions').textContent = '以下の3つの手順で認証アプリを登録してください。';
     } else {
       document.getElementById('mfa-instructions').textContent = '登録メールアドレスへ認証コードを送信しました。';
       document.getElementById('mfa-resend').hidden = false;
