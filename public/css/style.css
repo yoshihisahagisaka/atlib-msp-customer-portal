@@ -453,3 +453,20 @@ label {
 .sg-auth-card input { width: 100%; font-size: 1.125rem; min-height: 48px; }
 .sg-auth-card .btn { display: block; width: 100%; min-height: 44px; margin-top: 1rem; white-space: normal; }
 .sg-auth-card #mfa-reset-status { margin: 1rem 0; }
+
+
+.sg-auth-methods { display: grid; gap: 0.75rem; }
+.sg-auth-choice {
+  display: block; width: 100%; padding: 1rem; text-align: left;
+  font: inherit; color: var(--color-primary); background: #fff;
+  border: 1px solid var(--color-border); border-radius: 8px; cursor: pointer;
+}
+.sg-auth-choice strong, .sg-auth-choice span { display: block; }
+.sg-auth-choice span { font-size: 0.9rem; color: var(--color-muted); margin-top: 0.35rem; }
+.sg-auth-choice:hover, .sg-auth-choice:focus-visible { border-color: var(--color-accent-dark); outline: 2px solid var(--color-accent-dark); outline-offset: 2px; }
+.sg-auth-choice:disabled { opacity: 0.6; cursor: wait; }
+.sg-auth-card #mfa-qr { display: block; max-width: 100%; width: 300px; height: auto; margin: 1rem auto; image-rendering: pixelated; }
+.sg-auth-key { display: block; user-select: all; overflow-wrap: anywhere; padding: 0.8rem; background: #f4f7f9; border: 1px solid var(--color-border); border-radius: 6px; }
+.sg-auth-card #mfa-recovery-form { margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid var(--color-border); }
+.sg-auth-card #mfa-backup-codes { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.95rem; }
+.sg-auth-card input[autocomplete="one-time-code"] { letter-spacing: 0.2em; }
