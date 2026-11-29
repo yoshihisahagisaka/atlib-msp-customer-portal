@@ -35,7 +35,77 @@ const loginForm = document.getElementById('login-form');
 const acceptForm = document.getElementById('accept-form');
 const mfaSection = document.getElementById('mfa-section');
 
+function clearMfaSetup() {
+  const canvas = document.getElementById('mfa-qr');
+  if (canvas) {
+    canvas.width = 0; canvas.height = 0; canvas.hidden = true;
+  }
+  const key = document.getElementById('mfa-manual-key');
+  if (key) key.textContent = '';
+  const details = document.getElementById('mfa-totp-details');
+  if (details) details.hidden = true;
+  const status = document.getElementById('mfa-copy-status');
+  if (status) status.textContent = '';
+}
+
+function renderMfaSetup(otpauthUrl) {
+  const url = new URL(otpauthUrl);
+  const secret = url.searchParams.get('secret');
+  if (url.protocol !== 'otpauth:' || url.hostname !== 'totp' || !/^[A-Z2-7]{32}$/.test(secret || '')) {
+    throw new Error('MFA_TOTP_CONFIG_UNAVAILABLE');
+  }
+  const details = document.getElementById('mfa-totp-details');
+  const canvas = document.getElementById('mfa-qr');
+  const instructions = document.getElementById('mfa-qr-instructions');
+  document.getElementById('mfa-manual-key').textContent = secret;
+  details.hidden = false;
+  // A local, pinned MIT encoder; never send a provisioning URI to any QR service.
+  try {
+    const qr = qrcode(0, 'M');
+    qr.addData(otpauthUrl, 'Byte');
+    qr.make();
+    const count = qr.getModuleCount();
+    const scale = 6, quiet = 4;
+    canvas.width = canvas.height = (count + quiet * 2) * scale;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('QR_CANVAS_UNAVAILABLE');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = '#000';
+    for (let row = 0; row < count; row++) {
+      for (let col = 0; col < count; col++) {
+        if (qr.isDark(row, col)) ctx.fillRect((col + quiet) * scale, (row + quiet) * scale, scale, scale);
+      }
+    }
+    instructions.textContent = '認証アプリでQRコードを読み取ってください。';
+    canvas.hidden = false;
+  } catch {
+    canvas.width = canvas.height = 0;
+    canvas.hidden = true;
+    instructions.textContent = 'QRコードを表示できません。下の登録キーを手動で入力してください。';
+  }
+}
+
+const copyMfaKey = document.getElementById('mfa-copy-key');
+if (copyMfaKey) copyMfaKey.addEventListener('click', async () => {
+  const key = document.getElementById('mfa-manual-key').textContent;
+  if (!key || document.getElementById('mfa-totp-details').hidden) return;
+  const status = document.getElementById('mfa-copy-status');
+  try {
+    await navigator.clipboard.writeText(key);
+    status.textContent = 'コピーしました。認証アプリに貼り付けてください。';
+  } catch {
+    status.textContent = 'コピーできませんでした。表示されているキーを選択してコピーしてください。';
+  }
+});
+
+function showMfaError(error) {
+  if (error?.message !== 'MFA_RATE_LIMITED') showError();
+}
+
 async function mfaRequest(path, data) {
+  const error = document.getElementById('error');
+  if (error) error.textContent = '';
   const response = await fetch('/api/secure-guard/auth' + path, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -46,6 +116,7 @@ async function mfaRequest(path, data) {
     if (response.status === 429) {
       const error = document.getElementById('error');
       if (error) error.textContent = '認証コードの再送または試行上限です。後ほどやり直してください。';
+      throw new Error('MFA_RATE_LIMITED');
     }
     throw new Error('MFA_REQUEST_DENIED');
   }
@@ -54,6 +125,9 @@ async function mfaRequest(path, data) {
 
 function startMfaFlow(data) {
   if (!mfaSection) return;
+  clearMfaSetup();
+  document.getElementById('mfa-resend').hidden = true;
+  document.getElementById('mfa-code').value = '';
   if (loginForm) loginForm.hidden = true;
   if (acceptForm) acceptForm.hidden = true;
   mfaSection.hidden = false;
@@ -99,7 +173,7 @@ if (loginForm) loginForm.addEventListener('submit', async (event) => {
       password: document.getElementById('password').value,
     });
     startMfaFlow(flow);
-  } catch { showError(); }
+  } catch (error) { showMfaError(error); }
 });
 
 if (acceptForm) acceptForm.addEventListener('submit', async (event) => {
@@ -113,7 +187,7 @@ if (acceptForm) acceptForm.addEventListener('submit', async (event) => {
       token, password: document.getElementById('password').value,
     });
     startMfaFlow(flow);
-  } catch { showError(); }
+  } catch (error) { showMfaError(error); }
 });
 
 const mfaRecoveryForm = document.getElementById('mfa-recovery-form');
@@ -134,7 +208,7 @@ if (mfaRecoveryForm) mfaRecoveryForm.addEventListener('submit', async (event) =>
     startMfaFlow(result);
     document.getElementById('mfa-instructions').textContent =
       'バックアップコードを使用しました。新しいMFA方式の登録を完了するまでログインできません。';
-  } catch { showError(); }
+  } catch (error) { showMfaError(error); }
   finally { button.disabled = false; }
 });
 
@@ -142,7 +216,11 @@ const mfaMethodForm = document.getElementById('mfa-method-form');
 if (mfaMethodForm) mfaMethodForm.addEventListener('submit', async (event) => {
   event.preventDefault();
   if (!mfaState.token || mfaState.flow !== 'MFA_ENROLLMENT_REQUIRED') return showError();
-  const method = document.getElementById('mfa-method').value;
+  const method = event.submitter?.value;
+  if (!['totp', 'email'].includes(method)) return showError();
+  const buttons = [...mfaMethodForm.querySelectorAll('button[type="submit"]')];
+  if (buttons.some(button => button.disabled)) return;
+  buttons.forEach(button => { button.disabled = true; });
   try {
     const result = await mfaRequest('/mfa/enroll/start', {
       challengeToken: mfaState.token, method,
@@ -151,18 +229,14 @@ if (mfaMethodForm) mfaMethodForm.addEventListener('submit', async (event) => {
     mfaMethodForm.hidden = true;
     document.getElementById('mfa-code-form').hidden = false;
     if (method === 'totp') {
-      const url = new URL(result.otpauthUrl);
-      const secret = url.searchParams.get('secret');
-      if (!secret) throw new Error('MFA_TOTP_CONFIG_UNAVAILABLE');
-      const details = document.getElementById('mfa-totp-details');
-      details.hidden = false;
-      details.textContent = '認証アプリで atLIB Secure Guard を登録し、次のキーを手動入力してください（再表示はできません）: ' + secret;
+      renderMfaSetup(result.otpauthUrl);
       document.getElementById('mfa-instructions').textContent = '登録した認証アプリの6桁のコードを入力してください。';
     } else {
       document.getElementById('mfa-instructions').textContent = '登録メールアドレスへ認証コードを送信しました。';
       document.getElementById('mfa-resend').hidden = false;
     }
-  } catch { showError(); }
+  } catch (error) { showMfaError(error); }
+  finally { buttons.forEach(button => { button.disabled = false; }); }
 });
 
 const mfaCodeForm = document.getElementById('mfa-code-form');
@@ -178,7 +252,8 @@ if (mfaCodeForm) mfaCodeForm.addEventListener('submit', async (event) => {
     mfaState.token = null;
     mfaCodeForm.hidden = true;
     document.getElementById('mfa-resend').hidden = true;
-    document.getElementById('mfa-totp-details').hidden = true;
+    clearMfaSetup();
+    document.getElementById('mfa-code').value = '';
     if (isEnroll) {
       const backup = document.getElementById('mfa-backup');
       backup.hidden = false;
@@ -187,7 +262,7 @@ if (mfaCodeForm) mfaCodeForm.addEventListener('submit', async (event) => {
     } else {
       location.href = '/secure-guard-home.html';
     }
-  } catch { showError(); }
+  } catch (error) { showMfaError(error); }
 });
 
 const resendMfa = document.getElementById('mfa-resend');
@@ -197,7 +272,7 @@ if (resendMfa) resendMfa.addEventListener('click', async () => {
     resendMfa.disabled = true;
     await mfaRequest('/mfa/email/resend', { challengeToken: mfaState.token });
     document.getElementById('mfa-instructions').textContent = '新しい認証コードを送信しました。以前のコードは無効です。';
-  } catch { showError(); }
+  } catch (error) { showMfaError(error); }
   finally { resendMfa.disabled = false; }
 });
 
