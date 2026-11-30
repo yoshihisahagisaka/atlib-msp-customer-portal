@@ -284,3 +284,41 @@ test('authentication pages use two explicit choices and a locally bundled QR enc
   assert.match(js, /navigator\.clipboard\.writeText\(key\)/);
   assert.match(js, /clearMfaSetup\(\);/);
 });
+
+
+test('backup code display separates ten one-time codes and clears them on continue', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const vm = require('node:vm');
+  const root = path.join(__dirname, '..');
+  for (const name of ['login', 'accept']) {
+    const html = fs.readFileSync(path.join(root, 'public', 'secure-guard-' + name + '.html'), 'utf8');
+    assert.match(html, /バックアップコード（10個）/);
+    assert.match(html, /<ol id="mfa-backup-codes"[^>]*><\/ol>/);
+    assert.match(html, /1行が1個のバックアップコードです。/);
+    assert.match(html, /1つのコードにつき1回だけ使用できます。/);
+    assert.match(html, /この画面を閉じると再表示できません。/);
+  }
+  const js = fs.readFileSync(path.join(root, 'public/js/secureGuard.js'), 'utf8');
+  const start = js.indexOf("const list = document.getElementById('mfa-backup-codes');");
+  const end = js.indexOf('    } else {', start);
+  assert.ok(start >= 0 && end > start);
+  const node = tag => ({
+    tag, children: [], textContent: '',
+    append(child) { this.children.push(child); },
+    replaceChildren() { this.children = []; },
+  });
+  const list = node('ol');
+  const backupCodes = Array.from({length: 10}, (_, i) => i.toString(16).padStart(32, '0'));
+  const context = {document: {getElementById: () => list, createElement: node}, result: {backupCodes}};
+  vm.runInNewContext(js.slice(start, end), context);
+  assert.equal(list.children.length, 10);
+  for (let i = 0; i < 10; i++) {
+    assert.equal(list.children[i].tag, 'li');
+    assert.equal(list.children[i].children[0].tag, 'code');
+    assert.equal(list.children[i].children[0].textContent, backupCodes[i]);
+  }
+  vm.runInNewContext(js.slice(start, end), context);
+  assert.equal(list.children.length, 10);
+  assert.match(js, /document\.getElementById\('mfa-backup-codes'\)\.textContent = '';/);
+});
