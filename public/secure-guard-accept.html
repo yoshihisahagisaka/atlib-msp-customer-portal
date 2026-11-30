@@ -34,8 +34,16 @@
         <button class="btn" type="submit">コードを使ってMFAを再登録</button>
       </form>
       <section id="mfa-backup" hidden aria-label="バックアップコード">
-        <p>バックアップコードは今回だけ表示されます。安全な場所に保存してください。次回は表示できません。</p>
-        <pre id="mfa-backup-codes"></pre>
+        <h2>バックアップコード（10個）</h2>
+        <p>認証アプリやメールが利用できなくなった場合に使用するコードです。</p>
+        <ol id="mfa-backup-codes" aria-label="10個のバックアップコード"></ol>
+        <p><strong>保存時の注意事項</strong></p>
+        <ul class="sg-auth-backup-notes">
+          <li>1行が1個のバックアップコードです。</li>
+          <li>1つのコードにつき1回だけ使用できます。</li>
+          <li>10個すべてを安全な場所に保存してください。</li>
+          <li>この画面を閉じると再表示できません。</li>
+        </ul>
         <button id="mfa-done" class="btn" type="button">保存しました・利用を開始する</button>
       </section>
     </section>
