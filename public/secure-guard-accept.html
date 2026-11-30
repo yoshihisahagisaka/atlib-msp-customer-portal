@@ -1,35 +1,52 @@
 <!doctype html>
 <html lang="ja">
   <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>atLIB Secure Guard 招待受諾</title><link rel="stylesheet" href="/css/style.css"></head>
-  <body><main class="container"><h1>atLIB Secure Guard</h1><p>個人用パスワードを設定してください。</p>
-    <form id="accept-form"><label>パスワード<input id="password" type="password" required minlength="12" autocomplete="new-password"></label><button type="submit">利用を開始する</button></form>    <section id="mfa-section" hidden aria-label="多要素認証">
+  <body><main class="page sg-auth-page"><section class="card sg-auth-card"><p class="sg-home-brand">atLIB Secure Guard</p><h1>ご利用開始</h1><p>個人用パスワードを設定してください。</p>
+    <form id="accept-form"><label>パスワード<input id="password" type="password" required minlength="12" autocomplete="new-password"></label><button class="btn" type="submit">利用を開始する</button></form>    <section id="mfa-section" hidden aria-label="多要素認証">
       <p id="mfa-instructions"></p>
       <form id="mfa-method-form" hidden>
-        <label for="mfa-method">認証方式</label>
-        <select id="mfa-method">
-          <option value="totp">認証アプリ（推奨）</option>
-          <option value="email">メール認証コード</option>
-        </select>
-        <button type="submit">認証方式を登録</button>
+        <div class="sg-auth-methods" role="group" aria-label="認証方式">
+          <button class="sg-auth-choice" type="submit" name="method" value="totp"><strong>認証アプリ（推奨）</strong><span>QRコードを読み取って登録</span></button>
+          <button class="sg-auth-choice" type="submit" name="method" value="email"><strong>メール認証コード</strong><span>メールで受け取る6桁のコードで認証</span></button>
+        </div>
       </form>
-      <p id="mfa-totp-details" hidden></p>
+      <section id="mfa-totp-details" hidden aria-label="認証アプリの登録">
+        <ol class="sg-auth-setup-steps">
+          <li id="mfa-qr-instructions">認証アプリを開き、下のQRコードを読み取ってください。</li>
+          <li>認証アプリに「atLIB Secure Guard」という名前で登録されます。</li>
+          <li>「atLIB Secure Guard」に表示される6桁のコードを下の入力欄に入力してください。</li>
+        </ol>
+        <canvas id="mfa-qr" hidden aria-label="認証アプリ登録用QRコード"></canvas>
+        <p>QRコードを読み取れない場合（スマートフォン1台で登録する場合など）は、認証アプリに「atLIB Secure Guard」という名前で、以下のキーを手動登録してください（時間ベース）。</p>
+        <code id="mfa-manual-key" class="sg-auth-key"></code>
+        <button id="mfa-copy-key" type="button" class="btn btn-secondary">登録キーをコピー</button>
+        <p id="mfa-copy-status" role="status"></p>
+      </section>
       <form id="mfa-code-form" hidden>
         <label for="mfa-code">6桁の認証コード</label>
         <input id="mfa-code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required>
-        <button type="submit">認証してログイン</button>
+        <button class="btn" type="submit">認証してログイン</button>
       </form>
-      <button id="mfa-resend" type="button" hidden>メール認証コードを再送する</button>
+      <button id="mfa-resend" class="btn btn-secondary" type="button" hidden>メール認証コードを再送する</button>
       <form id="mfa-recovery-form" hidden>
         <p>認証アプリやメールが利用できない場合、事前に保管したバックアップコードで再登録できます。</p>
         <label>バックアップコード（32桁）<input id="mfa-recovery-code" type="text" inputmode="text" minlength="32" maxlength="32" autocomplete="off" pattern="[0-9a-f]{32}" required></label>
-        <button type="submit">コードを使ってMFAを再登録</button>
+        <button class="btn" type="submit">コードを使ってMFAを再登録</button>
       </form>
       <section id="mfa-backup" hidden aria-label="バックアップコード">
-        <p>バックアップコードは今回だけ表示されます。安全な場所に保存してください。次回は表示できません。</p>
-        <pre id="mfa-backup-codes"></pre>
-        <button id="mfa-done" type="button">保存しました・利用を開始する</button>
+        <h2>バックアップコード（10個）</h2>
+        <p>認証アプリやメールが利用できなくなった場合に使用するコードです。</p>
+        <ol id="mfa-backup-codes" aria-label="10個のバックアップコード"></ol>
+        <p><strong>保存時の注意事項</strong></p>
+        <ul class="sg-auth-backup-notes">
+          <li>1行が1個のバックアップコードです。</li>
+          <li>1つのコードにつき1回だけ使用できます。</li>
+          <li>10個すべてを安全な場所に保存してください。</li>
+          <li>この画面を閉じると再表示できません。</li>
+        </ul>
+        <button id="mfa-done" class="btn" type="button">保存しました・利用を開始する</button>
       </section>
     </section>
-<p id="error" role="alert"></p>
-  </main><script src="/js/secureGuard.js"></script></body>
+<p id="error" class="error-message" role="alert"></p>
+  </section></main><script src="/js/vendor/qrcode-generator-2.0.4.js"></script><script src="/js/secureGuard.js"></script></body>
 </html>

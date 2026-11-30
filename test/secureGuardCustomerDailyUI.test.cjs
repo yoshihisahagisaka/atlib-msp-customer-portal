@@ -107,3 +107,23 @@ test('org_admin writes only through the server-resolved Customer Scope, and forg
     ]);
   });
 });
+
+
+test('MFA reset uses a separate full-page view with the existing scoped API', () => {
+  const html = source('public/secure-guard-home.html');
+  const js = source('public/js/secureGuardHome.js');
+  const css = source('public/css/style.css');
+  assert.match(html, /<main id="sg-home-view"/);
+  assert.match(html, /<\/main>\s*<main id="mfa-reset-panel"[^>]*hidden/);
+  assert.doesNotMatch(html, /<dialog\b/);
+  assert.match(html, /id="mfa-reauth-code"[^>]*inputmode="numeric"/);
+  assert.match(js, /sgHomeNode\('sg-home-view'\)\.hidden = true/);
+  assert.match(js, /sgHomeNode\('sg-home-view'\)\.hidden = false/);
+  assert.match(js, /sgHomeNode\('mfa-reset-heading'\)\.focus\(\)/);
+  assert.match(js, /sgHomeOpenResetView\(member\)/);
+  assert.match(js, /sgHomeUnknownMfaResets\.add\(memberId\)/);
+  assert.match(js, /sgHomeMfaReauthToken = null/);
+  assert.match(js, /MFAの再設定が完了しました/);
+  assert.match(css, /\.sg-auth-page\s*\{/);
+  assert.match(css, /max-width: 560px/);
+});

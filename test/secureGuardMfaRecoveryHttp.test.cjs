@@ -244,3 +244,81 @@ test('existing MFA pages and scripts expose only the recovery/reset controls and
     }));
   }
 });
+
+
+test('authentication pages use two explicit choices and a locally bundled QR encoder', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const vm = require('node:vm');
+  const { createHash } = require('node:crypto');
+  const root = path.join(__dirname, '..');
+  for (const name of ['login', 'accept']) {
+    const html = fs.readFileSync(path.join(root, 'public', 'secure-guard-' + name + '.html'), 'utf8');
+    assert.match(html, /class="page sg-auth-page"/);
+    assert.match(html, /type="submit" name="method" value="totp"/);
+    assert.match(html, /type="submit" name="method" value="email"/);
+    assert.doesNotMatch(html, /<select id="mfa-method"/);
+    assert.match(html, /id="mfa-qr"/);
+    assert.match(html, /id="mfa-manual-key"/);
+    assert.match(html, /id="mfa-copy-key"/);
+    assert.match(html, /<ol class="sg-auth-setup-steps">\s*<li id="mfa-qr-instructions">認証アプリを開き、下のQRコードを読み取ってください。<\/li>\s*<li>認証アプリに「atLIB Secure Guard」という名前で登録されます。<\/li>\s*<li>「atLIB Secure Guard」に表示される6桁のコードを下の入力欄に入力してください。<\/li>/);
+
+    assert.match(html, /<script src="\/js\/vendor\/qrcode-generator-2\.0\.4\.js"><\/script>/);
+    assert.doesNotMatch(html, /<script[^>]+src="https?:/);
+  }
+  const vendor = fs.readFileSync(path.join(root, 'public/js/vendor/qrcode-generator-2.0.4.js'));
+  const gitBlob = createHash('sha1').update('blob ' + vendor.length + '\0').update(vendor).digest('hex');
+  assert.equal(gitBlob, 'df13f829bf41f36b82f0ed85751ed3b4c39cfeb8');
+  const sandbox = vm.createContext({});
+  vm.runInContext(vendor.toString('utf8'), sandbox);
+  const qr = sandbox.qrcode(0, 'M');
+  qr.addData('otpauth://totp/Synthetic%3Atest%40example.test?secret=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&issuer=Synthetic&algorithm=SHA1&digits=6&period=30', 'Byte');
+  qr.make();
+  const n = qr.getModuleCount();
+  assert.ok(n >= 21 && (n - 17) % 4 === 0);
+  assert.equal(qr.isDark(0, 0), true);
+  assert.equal(qr.isDark(1, 1), false);
+  const js = fs.readFileSync(path.join(root, 'public/js/secureGuard.js'), 'utf8');
+  assert.match(js, /event\.submitter\?\.value/);
+  assert.match(js, /qr\.addData\(otpauthUrl, 'Byte'\)/);
+  assert.match(js, /navigator\.clipboard\.writeText\(key\)/);
+  assert.match(js, /clearMfaSetup\(\);/);
+});
+
+
+test('backup code display separates ten one-time codes and clears them on continue', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const vm = require('node:vm');
+  const root = path.join(__dirname, '..');
+  for (const name of ['login', 'accept']) {
+    const html = fs.readFileSync(path.join(root, 'public', 'secure-guard-' + name + '.html'), 'utf8');
+    assert.match(html, /バックアップコード（10個）/);
+    assert.match(html, /<ol id="mfa-backup-codes"[^>]*><\/ol>/);
+    assert.match(html, /1行が1個のバックアップコードです。/);
+    assert.match(html, /1つのコードにつき1回だけ使用できます。/);
+    assert.match(html, /この画面を閉じると再表示できません。/);
+  }
+  const js = fs.readFileSync(path.join(root, 'public/js/secureGuard.js'), 'utf8');
+  const start = js.indexOf("const list = document.getElementById('mfa-backup-codes');");
+  const end = js.indexOf('    } else {', start);
+  assert.ok(start >= 0 && end > start);
+  const node = tag => ({
+    tag, children: [], textContent: '',
+    append(child) { this.children.push(child); },
+    replaceChildren() { this.children = []; },
+  });
+  const list = node('ol');
+  const backupCodes = Array.from({length: 10}, (_, i) => i.toString(16).padStart(32, '0'));
+  const context = {document: {getElementById: () => list, createElement: node}, result: {backupCodes}};
+  vm.runInNewContext('{\n' + js.slice(start, end) + '\n}', context);
+  assert.equal(list.children.length, 10);
+  for (let i = 0; i < 10; i++) {
+    assert.equal(list.children[i].tag, 'li');
+    assert.equal(list.children[i].children[0].tag, 'code');
+    assert.equal(list.children[i].children[0].textContent, backupCodes[i]);
+  }
+  vm.runInNewContext('{\n' + js.slice(start, end) + '\n}', context);
+  assert.equal(list.children.length, 10);
+  assert.match(js, /document\.getElementById\('mfa-backup-codes'\)\.textContent = '';/);
+});

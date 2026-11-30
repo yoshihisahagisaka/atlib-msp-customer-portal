@@ -155,7 +155,7 @@ export async function startIsolatedSecureGuardStaging(): Promise<void> {
   // The shared Staging profile exposes only Secure Guard assets, not Portal JS.
   app.get('/css/style.css', (_req, res) =>
     res.sendFile(path.join(__dirname, '../public/css/style.css')));
-  for (const filename of ['secureGuard.js', 'secureGuardHome.js', 'secureGuardAdmin.js']) {
+  for (const filename of ['secureGuard.js', 'secureGuardHome.js', 'secureGuardAdmin.js', 'vendor/qrcode-generator-2.0.4.js']) {
     app.get(`/js/${filename}`, (_req, res) =>
       res.sendFile(path.join(__dirname, '../public/js', filename)));
   }

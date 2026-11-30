@@ -14,8 +14,10 @@ on:
       - fix/sg-app-gcp-scan-cves-20261128
       - fix/sg-migration-distroless-pinned-20261128
       - feat/sg-staging-mfa-006-candidate-20261129
+      - feat/sg-staging-mfa-app-20261129
     paths:
       - 'src/**'
+      - 'public/**'
       - 'test/**'
       - 'migrations/secure_guard/**'
       - 'migrations/secure_guard_runner.ts'
@@ -43,6 +45,7 @@ on:
       - fix/sg-migration-distroless-pinned-20261128
       - feat/sg-staging-mfa-006-candidate-20261129
       - feat/sg-staging-mfa-app-20261129
+      - fix/sg-mfa-auth-ui-20261129
 
 permissions:
   contents: read
