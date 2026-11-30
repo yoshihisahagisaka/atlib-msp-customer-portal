@@ -258,7 +258,15 @@ if (mfaCodeForm) mfaCodeForm.addEventListener('submit', async (event) => {
       const backup = document.getElementById('mfa-backup');
       backup.hidden = false;
       document.getElementById('mfa-instructions').textContent = 'MFAの登録が完了しました。';
-      document.getElementById('mfa-backup-codes').textContent = result.backupCodes.join('\n');
+      const list = document.getElementById('mfa-backup-codes');
+      list.replaceChildren();
+      for (const backupCode of result.backupCodes) {
+        const item = document.createElement('li');
+        const code = document.createElement('code');
+        code.textContent = backupCode;
+        item.append(code);
+        list.append(item);
+      }
     } else {
       location.href = '/secure-guard-home.html';
     }
