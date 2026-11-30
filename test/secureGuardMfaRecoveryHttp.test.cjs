@@ -311,14 +311,14 @@ test('backup code display separates ten one-time codes and clears them on contin
   const list = node('ol');
   const backupCodes = Array.from({length: 10}, (_, i) => i.toString(16).padStart(32, '0'));
   const context = {document: {getElementById: () => list, createElement: node}, result: {backupCodes}};
-  vm.runInNewContext(js.slice(start, end), context);
+  vm.runInNewContext('{\n' + js.slice(start, end) + '\n}', context);
   assert.equal(list.children.length, 10);
   for (let i = 0; i < 10; i++) {
     assert.equal(list.children[i].tag, 'li');
     assert.equal(list.children[i].children[0].tag, 'code');
     assert.equal(list.children[i].children[0].textContent, backupCodes[i]);
   }
-  vm.runInNewContext(js.slice(start, end), context);
+  vm.runInNewContext('{\n' + js.slice(start, end) + '\n}', context);
   assert.equal(list.children.length, 10);
   assert.match(js, /document\.getElementById\('mfa-backup-codes'\)\.textContent = '';/);
 });
