@@ -20,6 +20,9 @@ RUN apk add --no-cache --upgrade \
     'openssl=3.5.10-r0' \
     'libcrypto3=3.5.10-r0' \
     'libssl3=3.5.10-r0' \
+    'busybox=1.37.0-r32' \
+    'busybox-binsh=1.37.0-r32' \
+    'ssl_client=1.37.0-r32' \
     'zlib=1.4-r0'
 WORKDIR /app
 ENV NODE_ENV=production

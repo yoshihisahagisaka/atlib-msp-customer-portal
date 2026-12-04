@@ -48,7 +48,7 @@ The role transaction, database-level ACL preparation and schema ACL transaction 
 
 ## Review-close evidence and independent image gates
 
-The 2026-12-05 review-close change updates only the application runtime pins `openssl`, `libcrypto3` and `libssl3` from `3.5.9-r1` to Alpine v3.22's published `3.5.10-r0`; application behavior and other dependencies are unchanged. Security thresholds remain Critical/High/Unknown zero.
+The 2026-12-05 review-close change updates only the application runtime pins `openssl`, `libcrypto3` and `libssl3` from `3.5.9-r1` to the published `3.5.10-r0`. The first complete scan then exposed the current base's BusyBox CVE-2026-140044 at `1.37.0-r31`; `busybox`, `busybox-binsh` and `ssl_client` are therefore fixed to the scanner- and repository-confirmed `1.37.0-r32`. Application behavior and all unrelated dependencies are unchanged. Security thresholds remain unrelaxed.
 
 CI reports four gates independently: the dedicated Bootstrap image, the fixed Proxy digest, the application image, and the existing Migration image. A PASS for one is never substituted for another. Any residual Migration image finding remains a STOP for that artifact and is reported without an exception or threshold relaxation.
 
