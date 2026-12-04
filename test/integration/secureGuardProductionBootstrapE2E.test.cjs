@@ -21,6 +21,7 @@ const existingRoles = [
   'secumie_general_migration_prod', 'secumie_general_staff_prod',
   'secumie_general_writer_prod',
 ];
+const existingRoleLimits = [6, 6, 40, 1, 1, 20, 15, 10];
 
 function client(database = 'postgres', user = 'postgres') {
   return new Client({ host, port, database, user, password, connectionTimeoutMillis: 3000 });
@@ -33,6 +34,9 @@ function runBootstrap(overrides = {}) {
       ...process.env,
       SG_BOOTSTRAP_TARGET_CONFIRMATION:
         'msp-zabbix:asia-northeast1:secumie-sg-shared-prod-db/secure_guard',
+      SG_CLOUD_SQL_INSTANCE: 'msp-zabbix:asia-northeast1:secumie-sg-shared-prod-db',
+      SG_BOOTSTRAP_RECOVERY_APPROVED: 'false',
+      K_SERVICE: 'secure-guard-db-bootstrap-prod-once',
       DB_BOOTSTRAP_HOST: host,
       DB_BOOTSTRAP_PORT: String(port),
       DB_BOOTSTRAP_USER: 'postgres',
@@ -40,7 +44,11 @@ function runBootstrap(overrides = {}) {
       SG_RUNTIME_DB_PASSWORD: password,
       SG_OVERAGE_DB_PASSWORD: password,
       SG_MIGRATION_DB_PASSWORD: password,
-      CLOUD_SQL_PROXY_ADMIN_URL: '',
+      CLOUD_SQL_PROXY_ADMIN_URL: 'http://127.0.0.1:9091/quitquitquit',
+      SG_BOOTSTRAP_TEST_SKIP_PROXY_SHUTDOWN: 'true',
+      SG_BOOTSTRAP_TEST_MAX_CONNECTIONS: '400',
+      NODE_ENV: 'test',
+      CI: 'true',
       ...overrides,
     },
   });
@@ -60,7 +68,9 @@ async function cleanup(admin) {
 
 async function setup(admin) {
   await admin.query(`CREATE ROLE ${manager} LOGIN CREATEROLE CREATEDB PASSWORD '${password}'`);
-  for (const name of existingRoles) await admin.query(`CREATE ROLE ${name} NOLOGIN`);
+  for (const [index, name] of existingRoles.entries()) {
+    await admin.query(`CREATE ROLE ${name} LOGIN NOINHERIT CONNECTION LIMIT ${existingRoleLimits[index]}`);
+  }
   for (const database of isolatedDatabases) {
     await admin.query(`CREATE DATABASE ${database}`);
     await admin.query(`REVOKE CONNECT ON DATABASE ${database} FROM PUBLIC`);
@@ -86,6 +96,8 @@ async function createExactRoles(admin) {
 async function assertAcceptance(admin, expectedOwner) {
   const db = await admin.query('SELECT pg_get_userbyid(datdba) owner FROM pg_database WHERE datname=$1', [targetDatabase]);
   assert.equal(db.rows[0]?.owner, expectedOwner);
+  const connections = await admin.query('SELECT datallowconn FROM pg_database WHERE datname=$1', [targetDatabase]);
+  assert.equal(connections.rows[0]?.datallowconn, true);
   const memberships = await admin.query(`SELECT 1 FROM pg_auth_members m
     JOIN pg_roles r ON r.oid=m.roleid JOIN pg_roles u ON u.oid=m.member
     WHERE r.rolname=ANY($1::text[]) OR u.rolname=ANY($1::text[])`, [targetRoles.map(([name]) => name)]);
@@ -158,7 +170,7 @@ test('PostgreSQL 16 Production bootstrap supports fresh, recovery and fail-close
       await cleanup(admin);
       await setup(admin);
       await createExactRoles(admin);
-      const recovery = runBootstrap();
+      const recovery = runBootstrap({ SG_BOOTSTRAP_RECOVERY_APPROVED: 'true' });
       assert.equal(recovery.status, 0, recovery.stderr);
       await assertAcceptance(admin, 'postgres');
 
@@ -180,8 +192,9 @@ test('PostgreSQL 16 Production bootstrap supports fresh, recovery and fail-close
         SG_BOOTSTRAP_TEST_FAIL_AFTER_DATABASE_CREATE: 'true', NODE_ENV: 'test', CI: 'true',
       });
       assert.notEqual(failed.status, 0);
-      assert.match(failed.stderr, /"stage":"CONFIGURE_DATABASE"/);
+      assert.match(failed.stderr, /"stage":"FAIL_CLOSED_DISABLE_CONNECTIONS"/);
       assert.equal((await admin.query('SELECT 1 FROM pg_database WHERE datname=$1', [targetDatabase])).rowCount, 1);
+      assert.equal((await admin.query('SELECT datallowconn FROM pg_database WHERE datname=$1', [targetDatabase])).rows[0].datallowconn, false);
       const retry = runBootstrap();
       assert.notEqual(retry.status, 0);
       assert.match(retry.stderr, /"stage":"PREFLIGHT"/);

@@ -27,6 +27,10 @@ test('Production bootstrap enforces owner, zero membership, ACL and bidirectiona
   assert.match(source, /const BOOTSTRAP_EXECUTOR = 'postgres'/);
   assert.match(source, /DATABASE_EXISTENCE_STOP/);
   assert.match(source, /ROLE_EXISTENCE_STOP/);
+  assert.match(source, /ROLE_RECOVERY_APPROVAL_REQUIRED/);
+  assert.match(source, /ALLOW_CONNECTIONS false/);
+  assert.match(source, /PRE_ENABLE_DATABASE_ACL_VERIFY_FAILED/);
+  assert.match(source, /FAIL_CLOSED_DISABLE_CONNECTIONS/);
   assert.match(source, /ROLE_ATTRIBUTE_VERIFY_FAILED/);
   assert.match(source, /ROLE_MEMBERSHIP_VERIFY_FAILED/);
   assert.match(source, /facts\.length !== 0/);
@@ -39,11 +43,25 @@ test('Production bootstrap enforces owner, zero membership, ACL and bidirectiona
   assert.doesNotMatch(source, /DROP DATABASE|DROP ROLE|ALTER ROLE/);
 });
 
+test('Production preflight fixes execution target and uses the Production connection budget', () => {
+  assert.match(source, /EXPECTED_JOB = 'secure-guard-db-bootstrap-prod-once'/);
+  assert.match(source, /EXPECTED_INSTANCE = 'msp-zabbix:asia-northeast1:secumie-sg-shared-prod-db'/);
+  assert.match(source, /EXISTING_ROLE_CONNECTION_LIMIT = 99/);
+  assert.match(source, /SECURE_GUARD_CONNECTION_LIMIT = 5/);
+  assert.match(source, /PRODUCTION_MANAGEMENT_RESERVE = 80/);
+  assert.match(source, /EXISTING_DATABASE_ISOLATION_STOP/);
+  assert.match(source, /superuser_reserved_connections/);
+  assert.match(source, /reserved_connections/);
+  assert.match(source, /TEST_HOOK_ENVIRONMENT_INVALID/);
+});
+
 test('Production bootstrap emits fixed safe events and no exception or credential material', () => {
   assert.match(source, /secure_guard_production_bootstrap_completed/);
   assert.match(source, /secure_guard_production_bootstrap_failed', stage/);
   assert.doesNotMatch(source, /console\.error\(error|stderr\.write\([^\n]*error/);
   assert.doesNotMatch(source, /DB_BOOTSTRAP_PASSWORD.*process\.stdout|SG_RUNTIME_DB_PASSWORD.*process\.stdout/);
+  assert.match(source, /SCRAM-SHA-256/);
+  assert.match(source, /scramVerifier\(required\(spec\.passwordEnv\)\)/);
 });
 
 test('Staging entrypoint remains isolated from Production constants', () => {
@@ -75,6 +93,7 @@ test('One-time Production Job fixes digest placeholders, Secret versions and no 
   assert.match(job, /--private-ip/);
   assert.match(job, /cloud-sql-proxy@sha256:e2f76afa419dafa07229fdfe7dfaf5814f68c6e4b82658669ef187d90c9c55d0/);
   assert.match(job, /secumie-sg-shared-prod-db/);
+  assert.match(job, /SG_BOOTSTRAP_RECOVERY_APPROVED, value: 'false'/);
   for (const secret of [
     'secumie-prod-db-bootstrap-password',
     'secure-guard-prod-db-runtime-password',

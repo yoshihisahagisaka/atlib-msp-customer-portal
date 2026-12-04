@@ -36,9 +36,21 @@ The Job template fixes the Proxy digest. Before Production execution, scan that 
 
 ## Execution and recovery contract
 
-Preflight requires the exact target instance, PostgreSQL 16, both existing SECU:MIE databases and their exact production roles, target database absence, either zero target roles or all three exact roles, zero related memberships and connection-budget headroom. Any mismatch stops before DDL.
+Preflight fixes the Cloud Run Job name, instance connection name, loopback host/port, Proxy admin endpoint, database and `postgres` executor before DDL. CI-only fault hooks are rejected in Cloud Run and unless all of CI, test mode and loopback are present. It requires PostgreSQL 16, both existing SECU:MIE databases and their exact production roles, attributes and mutual CONNECT isolation, target database absence, zero related memberships and Production connection capacity. The Production calculation verifies the eight existing role limits total exactly 99, adds the Secure Guard limit 5, and applies the established Production reserve `max(80, server reserved + 5, observed + 5)` against the measured maximum (400 in the latest evidence). The former Staging `available >= 78 / used <= 18` thresholds are not reused.
 
-The role transaction and database ACL transaction remain separate. If database creation or later configuration is failed or unknown, retain all evidence and resources, do not retry, delete, recreate or manually repair. Acceptance must verify owner, authentication, exact role attributes/limits, membership zero, PUBLIC revocation, schema/database ACL, empty public tables, absent migration ledger, and bidirectional isolation from both existing production databases.
+Fresh construction with zero target roles is the default. An exact three-role recovery state stops unless a separately approved execution explicitly sets `SG_BOOTSTRAP_RECOVERY_APPROVED=true`; the committed Production Job fixes it to `false`. Partial roles or drift always stop. The isolated PostgreSQL 16 recovery regression remains as evidence only and does not authorize automatic Production recovery.
+
+Role passwords are converted in-process to PostgreSQL SCRAM-SHA-256 verifiers before SQL construction. Plaintext Secret values are therefore never included in `CREATE ROLE`, server SQL/error text, application output or evidence. The shared database logging configuration is not changed.
+
+The database is created with `ALLOW_CONNECTIONS false`. While connected to `postgres`, Bootstrap first revokes PUBLIC CONNECT/TEMPORARY, grants only the three fixed database principals, and verifies PUBLIC revocation and cross-database isolation. Only then does it enable connections and configure the `public` schema. A schema-configuration failure restores `ALLOW_CONNECTIONS false`; a failure to prove that fail-closed state remains a STOP. PUBLIC database access is never re-enabled, including on later acceptance failure.
+
+The role transaction, database-level ACL preparation and schema ACL transaction remain separate. If database creation or later configuration is failed or unknown, retain all evidence and resources, do not retry, delete, recreate or manually repair. Acceptance must verify owner, `datallowconn`, authentication, exact role attributes/limits, membership zero, PUBLIC revocation, schema/database ACL, empty public tables, absent migration ledger, and bidirectional isolation from both existing production databases.
+
+## Review-close evidence and independent image gates
+
+The 2026-12-05 review-close change updates only the application runtime pins `openssl`, `libcrypto3` and `libssl3` from `3.5.9-r1` to Alpine v3.22's published `3.5.10-r0`; application behavior and other dependencies are unchanged. Security thresholds remain Critical/High/Unknown zero.
+
+CI reports four gates independently: the dedicated Bootstrap image, the fixed Proxy digest, the application image, and the existing Migration image. A PASS for one is never substituted for another. Any residual Migration image finding remains a STOP for that artifact and is reported without an exception or threshold relaxation.
 
 ## GCP build and execution outline (not authorized here)
 

@@ -27,7 +27,9 @@ spec:
                 - { name: DB_BOOTSTRAP_HOST, value: 127.0.0.1 }
                 - { name: DB_BOOTSTRAP_PORT, value: '5432' }
                 - { name: DB_BOOTSTRAP_USER, value: postgres }
+                - { name: SG_CLOUD_SQL_INSTANCE, value: 'msp-zabbix:asia-northeast1:secumie-sg-shared-prod-db' }
                 - { name: SG_BOOTSTRAP_TARGET_CONFIRMATION, value: 'msp-zabbix:asia-northeast1:secumie-sg-shared-prod-db/secure_guard' }
+                - { name: SG_BOOTSTRAP_RECOVERY_APPROVED, value: 'false' }
                 - { name: CLOUD_SQL_PROXY_ADMIN_URL, value: 'http://127.0.0.1:9091/quitquitquit' }
                 - name: DB_BOOTSTRAP_PASSWORD
                   valueFrom:
