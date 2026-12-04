@@ -70,11 +70,13 @@ function isApprovedTestEnvironment(): boolean {
 
 function verifyExecutionTargetBeforeDdl(): void {
   const testHooks = Object.keys(process.env).filter((name) => name.startsWith('SG_BOOTSTRAP_TEST_'));
-  if (testHooks.length > 0 && !isApprovedTestEnvironment()) throw new Error('TEST_HOOK_ENVIRONMENT_INVALID');
+  const testEnvironment = isApprovedTestEnvironment();
+  if (testHooks.length > 0 && !testEnvironment) throw new Error('TEST_HOOK_ENVIRONMENT_INVALID');
+  const expectedPort = testEnvironment ? '55432' : '5432';
   if (required('K_SERVICE') !== EXPECTED_JOB
     || required('SG_CLOUD_SQL_INSTANCE') !== EXPECTED_INSTANCE
     || required('DB_BOOTSTRAP_HOST') !== '127.0.0.1'
-    || required('DB_BOOTSTRAP_PORT') !== '5432'
+    || required('DB_BOOTSTRAP_PORT') !== expectedPort
     || required('CLOUD_SQL_PROXY_ADMIN_URL') !== EXPECTED_PROXY_ADMIN_URL) {
     throw new Error('EXECUTION_TARGET_MISMATCH');
   }
