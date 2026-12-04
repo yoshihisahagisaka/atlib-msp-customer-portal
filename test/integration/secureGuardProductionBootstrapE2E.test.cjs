@@ -189,6 +189,7 @@ test('PostgreSQL 16 Production bootstrap supports fresh, recovery and fail-close
       await setup(admin);
       await createExactRoles(admin);
       const failed = runBootstrap({
+        SG_BOOTSTRAP_RECOVERY_APPROVED: 'true',
         SG_BOOTSTRAP_TEST_FAIL_AFTER_DATABASE_CREATE: 'true', NODE_ENV: 'test', CI: 'true',
       });
       assert.notEqual(failed.status, 0);
