@@ -199,6 +199,54 @@ jobs:
             for (const p of ["/bin/sh","/bin/bash","/usr/bin/npm","/usr/local/bin/npm","/nodejs/bin/npm","/usr/local/lib/node_modules/npm","/app/dist/server.js"]) assert.equal(fs.existsSync(p), false, p);
           '
           echo "SG_MIGRATION_DISTROLESS_RUNTIME=PASS"
+      - name: Trivy Production bootstrap image security report
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
+        with:
+          scan-type: image
+          image-ref: secure-guard-bootstrap-ci:${{ env.REVIEWED_SHA }}
+          format: json
+          output: secure-guard-bootstrap-image-vulnerabilities.json
+          severity: UNKNOWN,HIGH,CRITICAL
+          vuln-type: os,library
+          scanners: vuln
+          ignore-unfixed: 'false'
+          exit-code: '0'
+      - name: Pull fixed Cloud SQL Proxy image
+        run: docker pull gcr.io/cloud-sql-connectors/cloud-sql-proxy@sha256:e0cbea7b63455c1635d354ef456696d019dd02a5db47bf1994e849823e71ae89
+      - name: Trivy fixed Cloud SQL Proxy security report
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
+        with:
+          scan-type: image
+          image-ref: gcr.io/cloud-sql-connectors/cloud-sql-proxy@sha256:e0cbea7b63455c1635d354ef456696d019dd02a5db47bf1994e849823e71ae89
+          format: json
+          output: secure-guard-bootstrap-proxy-vulnerabilities.json
+          severity: UNKNOWN,HIGH,CRITICAL
+          vuln-type: os,library
+          scanners: vuln
+          ignore-unfixed: 'false'
+          exit-code: '0'
+      - name: Enforce Production bootstrap and Proxy image security gates
+        shell: bash
+        run: |
+          set -euo pipefail
+          for report in secure-guard-bootstrap-image-vulnerabilities.json secure-guard-bootstrap-proxy-vulnerabilities.json; do
+            test -s "$report"
+            jq -e 'type=="object" and (.Results|type=="array")' "$report" >/dev/null
+            count="$(jq '[.Results[]?.Vulnerabilities[]? | select((.Severity // "UNKNOWN") as $s | $s=="CRITICAL" or $s=="HIGH" or $s=="UNKNOWN")]|length' "$report")"
+            echo "$report C_H_U=$count"
+            [[ "$count" == 0 ]] || exit 1
+          done
+          echo 'SG_PRODUCTION_BOOTSTRAP_IMAGE_SECURITY=CI_PASS_GCP_SCAN_STILL_REQUIRED'
+      - name: Preserve Production bootstrap security evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: secure-guard-production-bootstrap-security-${{ github.run_id }}
+          path: |
+            secure-guard-bootstrap-image-vulnerabilities.json
+            secure-guard-bootstrap-proxy-vulnerabilities.json
+          if-no-files-found: warn
+          retention-days: 14
       - name: Resolve upstream Node 24 Alpine base digest (read only)
         shell: bash
         run: |
@@ -380,54 +428,6 @@ jobs:
           scanners: vuln
           ignore-unfixed: 'false'
           exit-code: '0'
-      - name: Trivy Production bootstrap image security report
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
-        with:
-          scan-type: image
-          image-ref: secure-guard-bootstrap-ci:${{ env.REVIEWED_SHA }}
-          format: json
-          output: secure-guard-bootstrap-image-vulnerabilities.json
-          severity: UNKNOWN,HIGH,CRITICAL
-          vuln-type: os,library
-          scanners: vuln
-          ignore-unfixed: 'false'
-          exit-code: '0'
-      - name: Pull fixed Cloud SQL Proxy image
-        run: docker pull gcr.io/cloud-sql-connectors/cloud-sql-proxy@sha256:e0cbea7b63455c1635d354ef456696d019dd02a5db47bf1994e849823e71ae89
-      - name: Trivy fixed Cloud SQL Proxy security report
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
-        with:
-          scan-type: image
-          image-ref: gcr.io/cloud-sql-connectors/cloud-sql-proxy@sha256:e0cbea7b63455c1635d354ef456696d019dd02a5db47bf1994e849823e71ae89
-          format: json
-          output: secure-guard-bootstrap-proxy-vulnerabilities.json
-          severity: UNKNOWN,HIGH,CRITICAL
-          vuln-type: os,library
-          scanners: vuln
-          ignore-unfixed: 'false'
-          exit-code: '0'
-      - name: Enforce Production bootstrap and Proxy image security gates
-        shell: bash
-        run: |
-          set -euo pipefail
-          for report in secure-guard-bootstrap-image-vulnerabilities.json secure-guard-bootstrap-proxy-vulnerabilities.json; do
-            test -s "$report"
-            jq -e 'type=="object" and (.Results|type=="array")' "$report" >/dev/null
-            count="$(jq '[.Results[]?.Vulnerabilities[]? | select((.Severity // "UNKNOWN") as $s | $s=="CRITICAL" or $s=="HIGH" or $s=="UNKNOWN")]|length' "$report")"
-            echo "$report C_H_U=$count"
-            [[ "$count" == 0 ]] || exit 1
-          done
-          echo 'SG_PRODUCTION_BOOTSTRAP_IMAGE_SECURITY=CI_PASS_GCP_SCAN_STILL_REQUIRED'
-      - name: Preserve Production bootstrap security evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: secure-guard-production-bootstrap-security-${{ github.run_id }}
-          path: |
-            secure-guard-bootstrap-image-vulnerabilities.json
-            secure-guard-bootstrap-proxy-vulnerabilities.json
-          if-no-files-found: warn
-          retention-days: 14
       - name: Preserve migration image scan evidence
         if: always()
         uses: actions/upload-artifact@v4
