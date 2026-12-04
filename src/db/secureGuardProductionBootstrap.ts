@@ -96,6 +96,19 @@ function required(name: string): string {
   return value;
 }
 
+function safeStartupStage(error: unknown): string {
+  const allowed = new Set([
+    'TEST_HOOK_ENVIRONMENT_INVALID', 'EXECUTION_TARGET_MISMATCH',
+    'TARGET_CONFIRMATION_MISMATCH', 'BOOTSTRAP_EXECUTOR_MISMATCH',
+    'MISSING_K_SERVICE', 'MISSING_SG_CLOUD_SQL_INSTANCE', 'MISSING_DB_BOOTSTRAP_HOST',
+    'MISSING_DB_BOOTSTRAP_PORT', 'MISSING_CLOUD_SQL_PROXY_ADMIN_URL',
+    'MISSING_DB_BOOTSTRAP_USER', 'MISSING_DB_BOOTSTRAP_PASSWORD',
+    'MISSING_SG_RUNTIME_DB_PASSWORD', 'MISSING_SG_OVERAGE_DB_PASSWORD',
+    'MISSING_SG_MIGRATION_DB_PASSWORD',
+  ]);
+  return error instanceof Error && allowed.has(error.message) ? error.message : 'STARTUP';
+}
+
 function adminSettings(database: string) {
   return {
     host: required('DB_BOOTSTRAP_HOST'),
@@ -472,8 +485,10 @@ async function main(): Promise<void> {
 }
 
 void main()
-  .catch(() => {
-    process.stderr.write(`${JSON.stringify({ event: 'secure_guard_production_bootstrap_failed', stage: 'STARTUP' })}\n`);
+  .catch((error: unknown) => {
+    process.stderr.write(`${JSON.stringify({
+      event: 'secure_guard_production_bootstrap_failed', stage: safeStartupStage(error),
+    })}\n`);
     process.exitCode = 1;
   })
   .finally(async () => {
