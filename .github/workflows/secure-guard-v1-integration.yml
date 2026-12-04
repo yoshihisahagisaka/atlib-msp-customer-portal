@@ -145,9 +145,9 @@ jobs:
             secure-guard-bootstrap-ci:${{ env.REVIEWED_SHA }} -e '
               const fs=require("node:fs"),assert=require("node:assert/strict");
               assert.match(process.versions.node,/^24\./);
-              assert.equal(process.getuid(),65532);
+              assert.equal(process.getuid(),1000);
               assert.deepEqual(require("/app/package.json").dependencies,{pg:"8.22.0"});
-              for(const p of ["/bin/sh","/bin/bash","/usr/bin/npm","/nodejs/bin/npm","/app/dist/server.js","/app/migrations"])
+              for(const p of ["/bin/bash","/usr/bin/npm","/usr/local/bin/npm","/usr/local/bin/npx","/usr/local/lib/node_modules/npm","/app/dist/server.js","/app/migrations"])
                 assert.equal(fs.existsSync(p),false,p);
               assert.equal(fs.existsSync("/app/dist/db/secureGuardProductionBootstrap.js"),true);
               assert.equal(fs.existsSync("/app/dist/db/secureGuardStagingBootstrap.js"),false);
@@ -212,12 +212,12 @@ jobs:
           ignore-unfixed: 'false'
           exit-code: '0'
       - name: Pull fixed Cloud SQL Proxy image
-        run: docker pull gcr.io/cloud-sql-connectors/cloud-sql-proxy@sha256:e0cbea7b63455c1635d354ef456696d019dd02a5db47bf1994e849823e71ae89
+        run: docker pull gcr.io/cloud-sql-connectors/cloud-sql-proxy@sha256:e2f76afa419dafa07229fdfe7dfaf5814f68c6e4b82658669ef187d90c9c55d0
       - name: Trivy fixed Cloud SQL Proxy security report
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
         with:
           scan-type: image
-          image-ref: gcr.io/cloud-sql-connectors/cloud-sql-proxy@sha256:e0cbea7b63455c1635d354ef456696d019dd02a5db47bf1994e849823e71ae89
+          image-ref: gcr.io/cloud-sql-connectors/cloud-sql-proxy@sha256:e2f76afa419dafa07229fdfe7dfaf5814f68c6e4b82658669ef187d90c9c55d0
           format: json
           output: secure-guard-bootstrap-proxy-vulnerabilities.json
           severity: UNKNOWN,HIGH,CRITICAL

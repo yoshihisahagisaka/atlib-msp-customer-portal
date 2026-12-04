@@ -30,7 +30,7 @@ After a successful Execution and complete acceptance only, delete the one-time J
 
 ## Image and Proxy security gate
 
-The dedicated image is Node.js 24 Distroless nonroot and contains only the compiled Production entrypoint plus the locked `pg` runtime dependency. It excludes npm CLI, TypeScript, Web application code and migration SQL. Build once from an exact reviewed commit, label the source revision, fix the Artifact Registry digest, and require Trivy plus GCP Artifact Analysis to report Critical/High/Unknown zero.
+The dedicated image is pinned Node.js 24 Alpine, runs as the nonroot `node` user and contains only the compiled Production entrypoint plus the locked `pg` runtime dependency. It upgrades the runtime OS packages during the reviewed build and removes npm/corepack CLIs. It excludes TypeScript, Web application code and migration SQL. Build once from an exact reviewed commit, label the source revision, fix the Artifact Registry digest, and require Trivy plus GCP Artifact Analysis to report Critical/High/Unknown zero. The initially evaluated Distroless digest was rejected because CI measured two fixed HIGH OpenSSL findings; the gate was not relaxed.
 
 The Job template fixes the Proxy digest. Before Production execution, scan that exact Proxy digest under the same Critical/High/Unknown zero rule. A tag, mutable application image, incomplete scan, UNKNOWN finding or exception is STOP; the gate is not weakened.
 
@@ -65,7 +65,7 @@ Read back the completed Build and resolve the immutable digest before scanning. 
 
 ```powershell
 gcloud.cmd artifacts docker images scan `<BOOTSTRAP_IMAGE_AT_DIGEST>` --project=msp-zabbix --remote --location=asia
-gcloud.cmd artifacts docker images scan `"gcr.io/cloud-sql-connectors/cloud-sql-proxy@sha256:e0cbea7b63455c1635d354ef456696d019dd02a5db47bf1994e849823e71ae89`" --project=msp-zabbix --remote --location=asia
+gcloud.cmd artifacts docker images scan `"gcr.io/cloud-sql-connectors/cloud-sql-proxy@sha256:e2f76afa419dafa07229fdfe7dfaf5814f68c6e4b82658669ef187d90c9c55d0`" --project=msp-zabbix --remote --location=asia
 ```
 
 `list-vulnerabilities` must return zero CRITICAL, HIGH and UNKNOWN findings for both scan IDs. A scan error, incomplete result or finding is STOP. The exact reviewed Job YAML is rendered with the Bootstrap digest and applied only after the separate execution approval; `--execute-now` is prohibited.

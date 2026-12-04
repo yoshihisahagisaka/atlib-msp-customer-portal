@@ -51,9 +51,12 @@ test('Staging entrypoint remains isolated from Production constants', () => {
   assert.doesNotMatch(stagingSource, /secure_guard_runtime_prod|secumie-sg-shared-prod-db/);
 });
 
-test('Dedicated bootstrap image is Node 24 nonroot with only pg at runtime', () => {
+test('Dedicated bootstrap image is pinned Node 24 nonroot with only pg at runtime', () => {
   assert.deepEqual(runtimePackage.dependencies, { pg: '8.22.0' });
-  assert.match(dockerfile, /FROM gcr\.io\/distroless\/nodejs24-debian13:nonroot@sha256:[a-f0-9]{64}/);
+  assert.match(dockerfile, /FROM node:24-alpine@sha256:[a-f0-9]{64}/);
+  assert.match(dockerfile, /apk upgrade --no-cache/);
+  assert.match(dockerfile, /rm -rf \/usr\/local\/lib\/node_modules\/npm/);
+  assert.match(dockerfile, /USER node/);
   assert.match(dockerfile, /COPY --from=production-deps[^\n]*\/runtime\/node_modules \.\/node_modules/);
   assert.match(dockerfile, /secureGuardProductionBootstrap\.js/);
   assert.doesNotMatch(dockerfile, /migrations\/secure_guard|dist\/server\.js|public\//);
@@ -70,6 +73,7 @@ test('One-time Production Job fixes digest placeholders, Secret versions and no 
   assert.match(job, /timeoutSeconds: '900'/);
   assert.match(job, /run\.googleapis\.com\/network-interfaces: '\[\{"network":"default","subnetwork":"default"\}\]'/);
   assert.match(job, /--private-ip/);
+  assert.match(job, /cloud-sql-proxy@sha256:e2f76afa419dafa07229fdfe7dfaf5814f68c6e4b82658669ef187d90c9c55d0/);
   assert.match(job, /secumie-sg-shared-prod-db/);
   for (const secret of [
     'secumie-prod-db-bootstrap-password',
