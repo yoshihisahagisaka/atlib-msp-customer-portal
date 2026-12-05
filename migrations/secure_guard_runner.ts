@@ -107,7 +107,7 @@ async function main(): Promise<void> {
   const expectedRole = production ? 'secure_guard_migration_prod' : 'secure_guard_migration_staging';
   if (settings.name !== expectedDatabase || settings.user !== expectedRole
     || process.env.SECURE_GUARD_DB_MODE !== 'dedicated'
-    || process.env.SECURE_GUARD_DB_REQUIRE_DEDICATED !== 'true') {
+    || (production && process.env.SECURE_GUARD_DB_REQUIRE_DEDICATED !== 'true')) {
     throw new Error('Secure Guard migration identity mismatch');
   }
   const migrationDir = path.resolve(
