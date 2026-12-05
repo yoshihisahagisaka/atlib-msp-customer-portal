@@ -17,15 +17,22 @@ function fail(message) {
   throw new Error(`SECURE_GUARD_MIGRATION_MANIFEST_INVALID: ${message}`);
 }
 
-function verify(manifestPath, migrationsDirectory, strict = true) {
+function verify(manifestPath, migrationsDirectory, strict = true, profile = 'staging') {
+  if (profile !== 'staging' && profile !== 'production') fail('unknown verification profile');
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  const basename = path.basename(manifestPath);
+  const production = profile === 'production';
+  if (production !== (basename === 'secure-guard-production-001-006.json')) {
+    fail('manifest filename does not match explicit profile');
+  }
   if (manifest.schemaVersion !== 1
-    || manifest.database !== 'secure_guard_staging'
-    || manifest.role !== 'secure_guard_migration_staging') {
+    || manifest.database !== (production ? 'secure_guard' : 'secure_guard_staging')
+    || manifest.role !== (production ? 'secure_guard_migration_prod' : 'secure_guard_migration_staging')) {
     fail('unexpected database or role target');
   }
-  const offlineMfa = path.basename(manifestPath) === 'secure-guard-staging-001-006.json';
-  const allowedNames = offlineMfa ? offlineMfaNames : expectedNames;
+  if (production && !strict) fail('Production manifest requires strict verification');
+  const offlineMfa = basename === 'secure-guard-staging-001-006.json';
+  const allowedNames = (offlineMfa || production) ? offlineMfaNames : expectedNames;
   if (!Array.isArray(manifest.migrations) || manifest.migrations.length !== allowedNames.length) {
     fail('unexpected migration count');
   }
@@ -60,14 +67,15 @@ function verify(manifestPath, migrationsDirectory, strict = true) {
 }
 
 if (require.main === module) {
-  const [manifestPath, migrationsDirectory, strictValue = 'true'] = process.argv.slice(2);
+  const [manifestPath, migrationsDirectory, strictValue = 'true', profile = 'staging'] = process.argv.slice(2);
   if (!manifestPath || !migrationsDirectory) {
-    fail('usage: verifySecureGuardMigrationManifest.cjs <manifest> <directory> [strict]');
+    fail('usage: verifySecureGuardMigrationManifest.cjs <manifest> <directory> [strict] [staging|production]');
   }
   const result = verify(
     path.resolve(manifestPath),
     path.resolve(migrationsDirectory),
     strictValue !== 'false',
+    profile,
   );
   process.stdout.write(`${JSON.stringify({
     event: 'secure_guard_migration_manifest_verified',

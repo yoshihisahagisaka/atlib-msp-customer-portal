@@ -30,10 +30,46 @@ async function main(): Promise<void> {
   if (process.env.SECURE_GUARD_MIGRATION_APPROVED !== 'true') {
     throw new Error('Secure Guard migration needs explicit staging/production approval');
   }
-  const targetConfirmation =
-    'msp-zabbix:asia-northeast1:secumie-sg-shared-staging-db/secure_guard_staging';
+  const profile = process.env.SECURE_GUARD_MIGRATION_PROFILE ?? 'staging';
+  if (profile !== 'staging' && profile !== 'production') {
+    throw new Error('Secure Guard migration profile mismatch');
+  }
+  const production = profile === 'production';
+  const targetConfirmation = production
+    ? 'msp-zabbix:asia-northeast1:secumie-sg-shared-prod-db/secure_guard'
+    : 'msp-zabbix:asia-northeast1:secumie-sg-shared-staging-db/secure_guard_staging';
   if (process.env.SECURE_GUARD_MIGRATION_TARGET_CONFIRMATION !== targetConfirmation) {
     throw new Error('Secure Guard migration target confirmation mismatch');
+  }
+  const offlineProduction = process.env.SECURE_GUARD_MIGRATION_OFFLINE_CI === 'true';
+  const cloudRunJobVariables = [
+    'CLOUD_RUN_JOB', 'CLOUD_RUN_EXECUTION', 'CLOUD_RUN_TASK_INDEX',
+    'CLOUD_RUN_TASK_COUNT', 'CLOUD_RUN_TASK_ATTEMPT',
+  ] as const;
+  if (production) {
+    if (process.env.SECURE_GUARD_MIGRATION_PRODUCTION_APPROVED !== 'true') {
+      throw new Error('Secure Guard production migration needs explicit approval');
+    }
+    const cloudRunValues = cloudRunJobVariables.map((name) => process.env[name]);
+    if (offlineProduction) {
+      if (process.env.CI !== 'true' || process.env.NODE_ENV !== 'test'
+        || process.env.SECURE_GUARD_DB_HOST !== '127.0.0.1'
+        || process.env.SECURE_GUARD_DB_PORT !== '55432'
+        || cloudRunValues.some(Boolean)) {
+        throw new Error('Secure Guard production migration offline environment mismatch');
+      }
+    } else if (process.env.CI === 'true' || process.env.NODE_ENV !== 'production'
+      || process.env.SECURE_GUARD_DB_HOST !== '127.0.0.1'
+      || process.env.SECURE_GUARD_DB_PORT !== '5432'
+      || process.env.CLOUD_RUN_JOB !== 'secure-guard-db-migrate-prod-once'
+      || !process.env.CLOUD_RUN_EXECUTION?.startsWith('secure-guard-db-migrate-prod-once-')
+      || process.env.CLOUD_RUN_TASK_INDEX !== '0'
+      || process.env.CLOUD_RUN_TASK_COUNT !== '1'
+      || process.env.CLOUD_RUN_TASK_ATTEMPT !== '0') {
+      throw new Error('Secure Guard production migration Cloud Run target mismatch');
+    }
+  } else if (offlineProduction || process.env.SECURE_GUARD_MIGRATION_PRODUCTION_APPROVED === 'true') {
+    throw new Error('Secure Guard migration production/staging flags conflict');
   }
   // The existing CI path stays isolated. Real Staging 006 has its own explicit approval,
   // never inferred from the general migration approval or from the 005 execution.
@@ -41,6 +77,9 @@ async function main(): Promise<void> {
   const stagingMfa = process.env.SECURE_GUARD_MFA_STAGING_006_APPROVED === 'true';
   const manifest006 = path.basename(process.env.SECURE_GUARD_MIGRATION_MANIFEST ?? '') ===
     'secure-guard-staging-001-006.json';
+  if (production && (offlineMfa || stagingMfa)) {
+    throw new Error('Secure Guard production migration cannot use Staging MFA approvals');
+  }
   if (offlineMfa && stagingMfa) throw new Error('Conflicting Secure Guard MFA migration approvals');
   if (offlineMfa) {
     if (process.env.CI !== 'true' || process.env.NODE_ENV !== 'test'
@@ -64,16 +103,22 @@ async function main(): Promise<void> {
   }
   const settings = readSecureGuardDatabaseSettings(process.env, 'migration');
   if (!settings) throw new Error('Secure Guard migration requires a dedicated database');
-  if (settings.name !== 'secure_guard_staging'
-    || settings.user !== 'secure_guard_migration_staging') {
+  const expectedDatabase = production ? 'secure_guard' : 'secure_guard_staging';
+  const expectedRole = production ? 'secure_guard_migration_prod' : 'secure_guard_migration_staging';
+  if (settings.name !== expectedDatabase || settings.user !== expectedRole
+    || process.env.SECURE_GUARD_DB_MODE !== 'dedicated'
+    || (production && process.env.SECURE_GUARD_DB_REQUIRE_DEDICATED !== 'true')) {
     throw new Error('Secure Guard migration identity mismatch');
   }
   const migrationDir = path.resolve(
-    process.env.SECURE_GUARD_MIGRATIONS_DIR ?? '/app/migrations/secure_guard',
+    process.env.SECURE_GUARD_MIGRATIONS_DIR
+      ?? (production ? '/app/migrations/secure_guard_production' : '/app/migrations/secure_guard'),
   );
   const manifestPath = path.resolve(
     process.env.SECURE_GUARD_MIGRATION_MANIFEST
-      ?? '/app/migration-manifests/secure-guard-staging-001-005.json',
+      ?? (production
+        ? '/app/migration-manifests/secure-guard-production-001-006.json'
+        : '/app/migration-manifests/secure-guard-staging-001-005.json'),
   );
   const verifierPath = path.resolve(
     process.env.SECURE_GUARD_MIGRATION_VERIFIER
@@ -81,7 +126,7 @@ async function main(): Promise<void> {
   );
   // Manifest verification is intentionally before pool creation and therefore before the
   // independent ledger's first DDL statement.
-  execFileSync(process.execPath, [verifierPath, manifestPath, migrationDir, 'true'], {
+  execFileSync(process.execPath, [verifierPath, manifestPath, migrationDir, 'true', profile], {
     stdio: 'inherit',
   });
   const pool = createSecureGuardDatabasePool(settings);
@@ -94,13 +139,87 @@ async function main(): Promise<void> {
               current_user AS role,
               current_setting('server_version') AS version`,
     );
-    if (identity.rows[0]?.database !== 'secure_guard_staging'
-      || identity.rows[0]?.role !== 'secure_guard_migration_staging'
+    if (identity.rows[0]?.database !== expectedDatabase
+      || identity.rows[0]?.role !== expectedRole
       || !identity.rows[0]?.version.startsWith('16.')) {
       throw new Error('Secure Guard migration server identity mismatch');
     }
     await client.query('SELECT pg_advisory_lock($1::bigint)', ['6004588700000105']);
     locked = true;
+    if (production) {
+      const roleNames = ['secure_guard_runtime_prod', 'secure_guard_overage_prod', expectedRole];
+      const roleFacts = await client.query<{
+        rolname: string; rolcanlogin: boolean; rolsuper: boolean; rolcreatedb: boolean;
+        rolcreaterole: boolean; rolinherit: boolean; rolreplication: boolean;
+        rolbypassrls: boolean; rolconnlimit: number;
+      }>(`SELECT rolname, rolcanlogin, rolsuper, rolcreatedb, rolcreaterole, rolinherit,
+                 rolreplication, rolbypassrls, rolconnlimit
+            FROM pg_roles WHERE rolname = ANY($1::text[]) ORDER BY rolname`, [roleNames]);
+      const expectedLimits = new Map([
+        ['secure_guard_runtime_prod', 2], ['secure_guard_overage_prod', 2], [expectedRole, 1],
+      ]);
+      if (roleFacts.rows.length !== 3 || roleFacts.rows.some((role) => !role.rolcanlogin
+        || role.rolsuper || role.rolcreatedb || role.rolcreaterole || role.rolinherit
+        || role.rolreplication || role.rolbypassrls
+        || role.rolconnlimit !== expectedLimits.get(role.rolname))) {
+        throw new Error('Secure Guard production migration role boundary mismatch');
+      }
+      const memberships = await client.query(`SELECT 1 FROM pg_auth_members m
+        WHERE m.roleid = ANY(SELECT oid FROM pg_roles WHERE rolname = ANY($1::text[]))
+           OR m.member = ANY(SELECT oid FROM pg_roles WHERE rolname = ANY($1::text[]))`, [roleNames]);
+      if (memberships.rowCount !== 0) throw new Error('Secure Guard production migration membership mismatch');
+      const acl = await client.query<{ ok: boolean }>(`SELECT bool_and(
+          has_database_privilege(role_name, current_database(), 'CONNECT')
+          AND (has_database_privilege(role_name, current_database(), 'CREATE') = (role_name = $2))
+          AND NOT has_database_privilege(role_name, current_database(), 'CONNECT WITH GRANT OPTION')
+          AND NOT has_database_privilege(role_name, current_database(), 'CREATE WITH GRANT OPTION')
+          AND has_schema_privilege(role_name, 'public', 'USAGE')
+          AND (has_schema_privilege(role_name, 'public', 'CREATE') = (role_name = $2))
+          AND NOT has_schema_privilege(role_name, 'public', 'USAGE WITH GRANT OPTION')
+          AND NOT has_schema_privilege(role_name, 'public', 'CREATE WITH GRANT OPTION')
+        ) AS ok FROM unnest($1::text[]) role_name`, [roleNames, expectedRole]);
+      const publicAcl = await client.query<{ db_connect: boolean; db_temp: boolean; schema_usage: boolean; schema_create: boolean }>(
+        `SELECT EXISTS (SELECT 1 FROM pg_database d,
+                  LATERAL aclexplode(COALESCE(d.datacl, acldefault('d', d.datdba))) a
+                 WHERE d.datname = current_database() AND a.grantee = 0 AND a.privilege_type = 'CONNECT') AS db_connect,
+                EXISTS (SELECT 1 FROM pg_database d,
+                  LATERAL aclexplode(COALESCE(d.datacl, acldefault('d', d.datdba))) a
+                 WHERE d.datname = current_database() AND a.grantee = 0 AND a.privilege_type = 'TEMPORARY') AS db_temp,
+                EXISTS (SELECT 1 FROM pg_namespace n,
+                  LATERAL aclexplode(COALESCE(n.nspacl, acldefault('n', n.nspowner))) a
+                 WHERE n.nspname = 'public' AND a.grantee = 0 AND a.privilege_type = 'USAGE') AS schema_usage,
+                EXISTS (SELECT 1 FROM pg_namespace n,
+                  LATERAL aclexplode(COALESCE(n.nspacl, acldefault('n', n.nspowner))) a
+                 WHERE n.nspname = 'public' AND a.grantee = 0 AND a.privilege_type = 'CREATE') AS schema_create`,
+      );
+      if (acl.rows[0]?.ok !== true || Object.values(publicAcl.rows[0] ?? {}).some(Boolean)) {
+        throw new Error('Secure Guard production migration ACL boundary mismatch');
+      }
+      const insightRoles = [
+        'secumie_otp_prod', 'secumie_pira_prod', 'secumie_admin_prod',
+        'secumie_migration_prod', 'secumie_maintenance_prod',
+        'secumie_general_migration_prod', 'secumie_general_staff_prod',
+        'secumie_general_writer_prod',
+      ];
+      const isolation = await client.query<{ allowed: boolean }>(`SELECT allowed FROM (
+        SELECT has_database_privilege(sg, db, 'CONNECT') AS allowed
+          FROM unnest($1::text[]) sg CROSS JOIN unnest(ARRAY['secumie_insight','secumie_general']) db
+        UNION ALL
+        SELECT has_database_privilege(insight, current_database(), 'CONNECT') AS allowed
+          FROM unnest($2::text[]) insight
+      ) checks`, [roleNames, insightRoles]);
+      if (isolation.rows.some((row) => row.allowed)) {
+        throw new Error('Secure Guard production migration database isolation mismatch');
+      }
+      const empty = await client.query<{ tables: string; ledger: string | null }>(
+        `SELECT count(*)::text AS tables,
+                to_regclass('public.secure_guard_schema_migrations')::text AS ledger
+           FROM pg_tables WHERE schemaname = 'public'`,
+      );
+      if (empty.rows[0]?.tables !== '0' || empty.rows[0]?.ledger !== null) {
+        throw new Error('Secure Guard production migration requires an empty database');
+      }
+    }
     if (stagingMfa) {
       // No DDL on the real 006 path until all five existing checksums and the
       // effective schema access repaired after 005 have been verified.
@@ -150,12 +269,15 @@ async function main(): Promise<void> {
       try {
         await client.query(sql);
         if (filename === '006_mfa_identity.sql') {
+          const runtimeRole = production ? 'secure_guard_runtime_prod' : 'secure_guard_runtime_staging';
+          const overageRole = production ? 'secure_guard_overage_prod' : 'secure_guard_overage_staging';
           const rights = await client.query<{ ok: boolean }>(`SELECT bool_and(
-            has_table_privilege('secure_guard_runtime_staging', t, p) = (p IN ('SELECT','INSERT','UPDATE','DELETE'))
-            AND NOT has_table_privilege('secure_guard_overage_staging', t, p)
-            AND NOT has_table_privilege('secure_guard_runtime_staging', t, p || ' WITH GRANT OPTION')
+            has_table_privilege($1, t, p) = (p IN ('SELECT','INSERT','UPDATE','DELETE'))
+            AND NOT has_table_privilege($2, t, p)
+            AND NOT has_table_privilege($1, t, p || ' WITH GRANT OPTION')
           ) AS ok FROM unnest(ARRAY['public.secure_guard_mfa_settings','public.secure_guard_mfa_challenges','public.secure_guard_mfa_recovery_codes']) AS tables(t)
-          CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER']) AS privileges(p)`);
+          CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER']) AS privileges(p)`,
+          [runtimeRole, overageRole]);
           if (rights.rows[0]?.ok !== true) throw new Error('Secure Guard MFA 006 effective privilege mismatch');
         }
         await client.query('INSERT INTO secure_guard_schema_migrations (filename, sha256) VALUES ($1, $2)', [filename, sha256]);

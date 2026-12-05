@@ -127,8 +127,9 @@ test('runner verifies manifest, configured identity and server identity before l
   const ledger = source.indexOf('CREATE TABLE IF NOT EXISTS secure_guard_schema_migrations');
   assert.ok(manifest >= 0 && manifest < pool);
   assert.ok(identity > pool && identity < ledger);
-  assert.match(source, /settings\.name !== 'secure_guard_staging'/);
-  assert.match(source, /settings\.user !== 'secure_guard_migration_staging'/);
+  assert.match(source, /settings\.name !== expectedDatabase/);
+  assert.match(source, /settings\.user !== expectedRole/);
+  assert.match(source, /const expectedDatabase = production \? 'secure_guard' : 'secure_guard_staging'/);
   assert.match(source, /SECURE_GUARD_MIGRATION_TARGET_CONFIRMATION/);
   assert.match(source, /sql\.replace\(\/\\r\?\\n\/g, '\\r\\n'\)/);
   assert.match(source, /const sha256 = approvedMigrationSha256\(sql\)/);

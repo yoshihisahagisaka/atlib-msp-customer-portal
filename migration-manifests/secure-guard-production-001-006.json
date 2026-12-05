@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "database": "secure_guard",
+  "role": "secure_guard_migration_prod",
+  "approvalBaselineCommit": "12cbe325e156f94d1aa1e4f628bacd1dcb177e62",
+  "migrations": [
+    {
+      "filename": "001_identity_scope_baseline.sql",
+      "sha256": "19573cbc9c038b3f04ef72dc65a30dc49f328ff258af9993780a92f67d6f3f1e"
+    },
+    {
+      "filename": "002_overage_alerts.sql",
+      "sha256": "4e5a2add9325aef108e10f312c80c6e4a03b4ed64bb73cac9bd05c71b410822a"
+    },
+    {
+      "filename": "003_license_alert_snapshot.sql",
+      "sha256": "7d996cc7cfa9a1c1faa3a8a272c6fa82f279336d85869f640cb389b87810f802"
+    },
+    {
+      "filename": "004_agent_uninstall_claims.sql",
+      "sha256": "ea58e4196dcf02e2181cb6505e2065b58d17ba433f549dc5ad96019552334ebd"
+    },
+    {
+      "filename": "005_runtime_overage_privileges.sql",
+      "sha256": "7a027414a3acee33f15d99babced5378482cab629dc0adc8bc5fd67e8e3c3d5e"
+    },
+    {
+      "filename": "006_mfa_identity.sql",
+      "sha256": "11e5e255c214f173cf8c7bcc90e2055d376c2b2e72d7a3ff9699f20f554598fd"
+    }
+  ]
+}
