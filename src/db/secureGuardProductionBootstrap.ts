@@ -65,7 +65,9 @@ async function shutdownCloudSqlProxy(): Promise<void> {
 function isApprovedTestEnvironment(): boolean {
   return process.env.CI === 'true' && process.env.NODE_ENV === 'test'
     && process.env.DB_BOOTSTRAP_HOST === '127.0.0.1'
-    && !process.env.K_EXECUTION && !process.env.CLOUD_RUN_TASK_INDEX;
+    && !process.env.CLOUD_RUN_JOB && !process.env.CLOUD_RUN_EXECUTION
+    && !process.env.CLOUD_RUN_TASK_INDEX && !process.env.CLOUD_RUN_TASK_COUNT
+    && !process.env.CLOUD_RUN_TASK_ATTEMPT;
 }
 
 function verifyExecutionTargetBeforeDdl(): void {
@@ -73,7 +75,11 @@ function verifyExecutionTargetBeforeDdl(): void {
   const testEnvironment = isApprovedTestEnvironment();
   if (testHooks.length > 0 && !testEnvironment) throw new Error('TEST_HOOK_ENVIRONMENT_INVALID');
   const expectedPort = testEnvironment ? '55432' : '5432';
-  if (required('K_SERVICE') !== EXPECTED_JOB
+  if ((!testEnvironment && (required('CLOUD_RUN_JOB') !== EXPECTED_JOB
+      || !required('CLOUD_RUN_EXECUTION').startsWith(`${EXPECTED_JOB}-`)
+      || required('CLOUD_RUN_TASK_INDEX') !== '0'
+      || required('CLOUD_RUN_TASK_COUNT') !== '1'
+      || required('CLOUD_RUN_TASK_ATTEMPT') !== '0'))
     || required('SG_CLOUD_SQL_INSTANCE') !== EXPECTED_INSTANCE
     || required('DB_BOOTSTRAP_HOST') !== '127.0.0.1'
     || required('DB_BOOTSTRAP_PORT') !== expectedPort
@@ -102,7 +108,9 @@ function safeStartupStage(error: unknown): string {
   const allowed = new Set([
     'TEST_HOOK_ENVIRONMENT_INVALID', 'EXECUTION_TARGET_MISMATCH',
     'TARGET_CONFIRMATION_MISMATCH', 'BOOTSTRAP_EXECUTOR_MISMATCH',
-    'MISSING_K_SERVICE', 'MISSING_SG_CLOUD_SQL_INSTANCE', 'MISSING_DB_BOOTSTRAP_HOST',
+    'MISSING_CLOUD_RUN_JOB', 'MISSING_CLOUD_RUN_EXECUTION',
+    'MISSING_CLOUD_RUN_TASK_INDEX', 'MISSING_CLOUD_RUN_TASK_COUNT',
+    'MISSING_CLOUD_RUN_TASK_ATTEMPT', 'MISSING_SG_CLOUD_SQL_INSTANCE', 'MISSING_DB_BOOTSTRAP_HOST',
     'MISSING_DB_BOOTSTRAP_PORT', 'MISSING_CLOUD_SQL_PROXY_ADMIN_URL',
     'MISSING_DB_BOOTSTRAP_USER', 'MISSING_DB_BOOTSTRAP_PASSWORD',
     'MISSING_SG_RUNTIME_DB_PASSWORD', 'MISSING_SG_OVERAGE_DB_PASSWORD',

@@ -28,29 +28,30 @@ function client(database = 'postgres', user = 'postgres') {
 }
 
 function runBootstrap(overrides = {}) {
+  const env = {
+    ...process.env,
+    SG_BOOTSTRAP_TARGET_CONFIRMATION:
+      'msp-zabbix:asia-northeast1:secumie-sg-shared-prod-db/secure_guard',
+    SG_CLOUD_SQL_INSTANCE: 'msp-zabbix:asia-northeast1:secumie-sg-shared-prod-db',
+    SG_BOOTSTRAP_RECOVERY_APPROVED: 'false',
+    DB_BOOTSTRAP_HOST: host,
+    DB_BOOTSTRAP_PORT: String(port),
+    DB_BOOTSTRAP_USER: 'postgres',
+    DB_BOOTSTRAP_PASSWORD: password,
+    SG_RUNTIME_DB_PASSWORD: password,
+    SG_OVERAGE_DB_PASSWORD: password,
+    SG_MIGRATION_DB_PASSWORD: password,
+    CLOUD_SQL_PROXY_ADMIN_URL: 'http://127.0.0.1:9091/quitquitquit',
+    SG_BOOTSTRAP_TEST_SKIP_PROXY_SHUTDOWN: 'true',
+    SG_BOOTSTRAP_TEST_MAX_CONNECTIONS: '400',
+    NODE_ENV: 'test',
+    CI: 'true',
+    ...overrides,
+  };
+  for (const [key, value] of Object.entries(env)) if (value === null) delete env[key];
   return spawnSync(process.execPath, ['dist/db/secureGuardProductionBootstrap.js'], {
     cwd: path.join(__dirname, '../..'), encoding: 'utf8', timeout: 30000,
-    env: {
-      ...process.env,
-      SG_BOOTSTRAP_TARGET_CONFIRMATION:
-        'msp-zabbix:asia-northeast1:secumie-sg-shared-prod-db/secure_guard',
-      SG_CLOUD_SQL_INSTANCE: 'msp-zabbix:asia-northeast1:secumie-sg-shared-prod-db',
-      SG_BOOTSTRAP_RECOVERY_APPROVED: 'false',
-      K_SERVICE: 'secure-guard-db-bootstrap-prod-once',
-      DB_BOOTSTRAP_HOST: host,
-      DB_BOOTSTRAP_PORT: String(port),
-      DB_BOOTSTRAP_USER: 'postgres',
-      DB_BOOTSTRAP_PASSWORD: password,
-      SG_RUNTIME_DB_PASSWORD: password,
-      SG_OVERAGE_DB_PASSWORD: password,
-      SG_MIGRATION_DB_PASSWORD: password,
-      CLOUD_SQL_PROXY_ADMIN_URL: 'http://127.0.0.1:9091/quitquitquit',
-      SG_BOOTSTRAP_TEST_SKIP_PROXY_SHUTDOWN: 'true',
-      SG_BOOTSTRAP_TEST_MAX_CONNECTIONS: '400',
-      NODE_ENV: 'test',
-      CI: 'true',
-      ...overrides,
-    },
+    env,
   });
 }
 
@@ -156,6 +157,15 @@ test('PostgreSQL 16 Production bootstrap supports fresh, recovery and fail-close
     try {
       await cleanup(admin);
       await setup(admin);
+      const cloudRunJobWithTestHook = runBootstrap({
+        CLOUD_RUN_JOB: 'secure-guard-db-bootstrap-prod-once',
+        CLOUD_RUN_EXECUTION: 'secure-guard-db-bootstrap-prod-once-test',
+        CLOUD_RUN_TASK_INDEX: '0', CLOUD_RUN_TASK_COUNT: '1', CLOUD_RUN_TASK_ATTEMPT: '0',
+      });
+      assert.notEqual(cloudRunJobWithTestHook.status, 0);
+      assert.match(cloudRunJobWithTestHook.stderr, /"stage":"TEST_HOOK_ENVIRONMENT_INVALID"/);
+      assert.equal((await admin.query('SELECT 1 FROM pg_database WHERE datname=$1', [targetDatabase])).rowCount, 0);
+
       const wrongTarget = runBootstrap({ SG_BOOTSTRAP_TARGET_CONFIRMATION: 'wrong-target' });
       assert.notEqual(wrongTarget.status, 0);
       assert.equal((await admin.query('SELECT 1 FROM pg_database WHERE datname=$1', [targetDatabase])).rowCount, 0);

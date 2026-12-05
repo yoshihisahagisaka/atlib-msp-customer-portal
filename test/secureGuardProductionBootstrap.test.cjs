@@ -45,6 +45,12 @@ test('Production bootstrap enforces owner, zero membership, ACL and bidirectiona
 
 test('Production preflight fixes execution target and uses the Production connection budget', () => {
   assert.match(source, /EXPECTED_JOB = 'secure-guard-db-bootstrap-prod-once'/);
+  assert.match(source, /required\('CLOUD_RUN_JOB'\)/);
+  assert.match(source, /required\('CLOUD_RUN_EXECUTION'\)/);
+  assert.match(source, /required\('CLOUD_RUN_TASK_INDEX'\) !== '0'/);
+  assert.match(source, /required\('CLOUD_RUN_TASK_COUNT'\) !== '1'/);
+  assert.match(source, /required\('CLOUD_RUN_TASK_ATTEMPT'\) !== '0'/);
+  assert.doesNotMatch(source, /K_SERVICE|K_EXECUTION/);
   assert.match(source, /EXPECTED_INSTANCE = 'msp-zabbix:asia-northeast1:secumie-sg-shared-prod-db'/);
   assert.match(source, /EXISTING_ROLE_CONNECTION_LIMIT = 99/);
   assert.match(source, /SECURE_GUARD_CONNECTION_LIMIT = 5/);
