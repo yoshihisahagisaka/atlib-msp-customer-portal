@@ -19,13 +19,16 @@ function fail(message) {
 
 function verify(manifestPath, migrationsDirectory, strict = true) {
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  const basename = path.basename(manifestPath);
+  const production = basename === 'secure-guard-production-001-006.json';
   if (manifest.schemaVersion !== 1
-    || manifest.database !== 'secure_guard_staging'
-    || manifest.role !== 'secure_guard_migration_staging') {
+    || manifest.database !== (production ? 'secure_guard' : 'secure_guard_staging')
+    || manifest.role !== (production ? 'secure_guard_migration_prod' : 'secure_guard_migration_staging')) {
     fail('unexpected database or role target');
   }
-  const offlineMfa = path.basename(manifestPath) === 'secure-guard-staging-001-006.json';
-  const allowedNames = offlineMfa ? offlineMfaNames : expectedNames;
+  if (production && !strict) fail('Production manifest requires strict verification');
+  const offlineMfa = basename === 'secure-guard-staging-001-006.json';
+  const allowedNames = (offlineMfa || production) ? offlineMfaNames : expectedNames;
   if (!Array.isArray(manifest.migrations) || manifest.migrations.length !== allowedNames.length) {
     fail('unexpected migration count');
   }
