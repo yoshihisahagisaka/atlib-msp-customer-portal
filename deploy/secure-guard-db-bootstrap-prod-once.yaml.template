@@ -1,0 +1,68 @@
+apiVersion: run.googleapis.com/v1
+kind: Job
+metadata:
+  name: secure-guard-db-bootstrap-prod-once
+spec:
+  template:
+    metadata:
+      annotations:
+        run.googleapis.com/container-dependencies: '{"bootstrap":["cloud-sql-proxy"]}'
+        run.googleapis.com/execution-environment: gen2
+        run.googleapis.com/network-interfaces: '[{"network":"default","subnetwork":"default"}]'
+        run.googleapis.com/vpc-access-egress: private-ranges-only
+    spec:
+      taskCount: 1
+      parallelism: 1
+      template:
+        spec:
+          serviceAccountName: secure-guard-db-bootstrap-prod@msp-zabbix.iam.gserviceaccount.com
+          maxRetries: 0
+          timeoutSeconds: '900'
+          containers:
+            - name: bootstrap
+              image: asia-northeast1-docker.pkg.dev/msp-zabbix/cloud-run-source-deploy/secure-guard-db-bootstrap-production@sha256:__BOOTSTRAP_IMAGE_DIGEST__
+              command: [node]
+              args: [dist/db/secureGuardProductionBootstrap.js]
+              env:
+                - { name: DB_BOOTSTRAP_HOST, value: 127.0.0.1 }
+                - { name: DB_BOOTSTRAP_PORT, value: '5432' }
+                - { name: DB_BOOTSTRAP_USER, value: postgres }
+                - { name: SG_CLOUD_SQL_INSTANCE, value: 'msp-zabbix:asia-northeast1:secumie-sg-shared-prod-db' }
+                - { name: SG_BOOTSTRAP_TARGET_CONFIRMATION, value: 'msp-zabbix:asia-northeast1:secumie-sg-shared-prod-db/secure_guard' }
+                - { name: SG_BOOTSTRAP_RECOVERY_APPROVED, value: 'false' }
+                - { name: CLOUD_SQL_PROXY_ADMIN_URL, value: 'http://127.0.0.1:9091/quitquitquit' }
+                - name: DB_BOOTSTRAP_PASSWORD
+                  valueFrom:
+                    secretKeyRef: { name: secumie-prod-db-bootstrap-password, key: '1' }
+                - name: SG_RUNTIME_DB_PASSWORD
+                  valueFrom:
+                    secretKeyRef: { name: secure-guard-prod-db-runtime-password, key: '1' }
+                - name: SG_OVERAGE_DB_PASSWORD
+                  valueFrom:
+                    secretKeyRef: { name: secure-guard-prod-db-overage-password, key: '1' }
+                - name: SG_MIGRATION_DB_PASSWORD
+                  valueFrom:
+                    secretKeyRef: { name: secure-guard-prod-db-migration-password, key: '1' }
+              resources:
+                limits: { cpu: '1', memory: 256Mi }
+            - name: cloud-sql-proxy
+              image: gcr.io/cloud-sql-connectors/cloud-sql-proxy@sha256:e2f76afa419dafa07229fdfe7dfaf5814f68c6e4b82658669ef187d90c9c55d0
+              args:
+                - --private-ip
+                - --address=127.0.0.1
+                - --port=5432
+                - --health-check
+                - --http-address=0.0.0.0
+                - --http-port=9090
+                - --quitquitquit
+                - --admin-port=9091
+                - --exit-zero-on-sigterm
+                - msp-zabbix:asia-northeast1:secumie-sg-shared-prod-db
+              startupProbe:
+                initialDelaySeconds: 1
+                timeoutSeconds: 2
+                periodSeconds: 2
+                failureThreshold: 30
+                httpGet: { path: /startup, port: 9090 }
+              resources:
+                limits: { cpu: '1', memory: 256Mi }

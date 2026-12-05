@@ -15,6 +15,7 @@ on:
       - fix/sg-migration-distroless-pinned-20261128
       - feat/sg-staging-mfa-006-candidate-20261129
       - feat/sg-staging-mfa-app-20261129
+      - fix/sg-mfa-auth-ui-20261129
     paths:
       - 'src/**'
       - 'public/**'
@@ -22,11 +23,15 @@ on:
       - 'migrations/secure_guard/**'
       - 'migrations/secure_guard_runner.ts'
       - 'migration-runtime/**'
+      - 'bootstrap-runtime/**'
       - 'migration-manifests/secure-guard-staging-001-005.json'
       - 'migration-manifests/secure-guard-staging-001-006.json'
       - 'cloudbuild.secure-guard-migration.yaml'
       - 'Dockerfile'
       - 'Dockerfile.secure-guard-migration'
+      - 'Dockerfile.secure-guard-bootstrap'
+      - 'cloudbuild.secure-guard-bootstrap-production.yaml'
+      - 'deploy/secure-guard-db-bootstrap-prod-once.yaml.template'
       - 'scripts/readiness/verifySecureGuardMigrationManifest.cjs'
       - 'package.json'
       - 'package-lock.json'
@@ -46,6 +51,7 @@ on:
       - feat/sg-staging-mfa-006-candidate-20261129
       - feat/sg-staging-mfa-app-20261129
       - fix/sg-mfa-auth-ui-20261129
+      - feat/secure-guard-prod-bootstrap-20261205
 
 permissions:
   contents: read
@@ -124,6 +130,29 @@ jobs:
           docker build --file Dockerfile.secure-guard-migration
           --build-arg SOURCE_REVISION=${{ env.REVIEWED_SHA }}
           --tag secure-guard-migration-ci:current .
+      - name: Build dedicated Production bootstrap image
+        run: >-
+          docker build --file Dockerfile.secure-guard-bootstrap
+          --build-arg SOURCE_REVISION=${{ env.REVIEWED_SHA }}
+          --tag secure-guard-bootstrap-ci:${{ env.REVIEWED_SHA }} .
+      - name: Verify Production bootstrap runtime contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          label="$(docker image inspect secure-guard-bootstrap-ci:${{ env.REVIEWED_SHA }} --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')"
+          [[ "$label" == "$REVIEWED_SHA" ]]
+          docker run --rm --network none --entrypoint node \
+            secure-guard-bootstrap-ci:${{ env.REVIEWED_SHA }} -e '
+              const fs=require("node:fs"),assert=require("node:assert/strict");
+              assert.match(process.versions.node,/^24\./);
+              assert.equal(process.getuid(),1000);
+              assert.deepEqual(require("/app/package.json").dependencies,{pg:"8.22.0"});
+              for(const p of ["/bin/bash","/usr/bin/npm","/usr/local/bin/npm","/usr/local/bin/npx","/usr/local/lib/node_modules/npm","/app/dist/server.js","/app/migrations"])
+                assert.equal(fs.existsSync(p),false,p);
+              assert.equal(fs.existsSync("/app/dist/db/secureGuardProductionBootstrap.js"),true);
+              assert.equal(fs.existsSync("/app/dist/db/secureGuardStagingBootstrap.js"),false);
+            '
+          echo 'SG_PRODUCTION_BOOTSTRAP_RUNTIME=PASS'
       - name: Build explicit 006 candidate image
         run: >-
           docker build --file Dockerfile.secure-guard-migration --target migration006
@@ -135,6 +164,14 @@ jobs:
           CI: 'true'
           NODE_ENV: 'test'
           SECURE_GUARD_DB_E2E_ENABLED: 'true'
+          SECURE_GUARD_DB_E2E_HOST: '127.0.0.1'
+          SECURE_GUARD_DB_E2E_PORT: '55432'
+      - name: Isolated PG16 Production bootstrap acceptance
+        run: npm run test:secure-guard-prod-bootstrap-e2e
+        env:
+          CI: 'true'
+          NODE_ENV: 'test'
+          SECURE_GUARD_PROD_BOOTSTRAP_E2E_ENABLED: 'true'
           SECURE_GUARD_DB_E2E_HOST: '127.0.0.1'
           SECURE_GUARD_DB_E2E_PORT: '55432'
       - name: Dedicated migration image startup and replay acceptance
@@ -162,6 +199,54 @@ jobs:
             for (const p of ["/bin/sh","/bin/bash","/usr/bin/npm","/usr/local/bin/npm","/nodejs/bin/npm","/usr/local/lib/node_modules/npm","/app/dist/server.js"]) assert.equal(fs.existsSync(p), false, p);
           '
           echo "SG_MIGRATION_DISTROLESS_RUNTIME=PASS"
+      - name: Trivy Production bootstrap image security report
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
+        with:
+          scan-type: image
+          image-ref: secure-guard-bootstrap-ci:${{ env.REVIEWED_SHA }}
+          format: json
+          output: secure-guard-bootstrap-image-vulnerabilities.json
+          severity: UNKNOWN,HIGH,CRITICAL
+          vuln-type: os,library
+          scanners: vuln
+          ignore-unfixed: 'false'
+          exit-code: '0'
+      - name: Pull fixed Cloud SQL Proxy image
+        run: docker pull gcr.io/cloud-sql-connectors/cloud-sql-proxy@sha256:e2f76afa419dafa07229fdfe7dfaf5814f68c6e4b82658669ef187d90c9c55d0
+      - name: Trivy fixed Cloud SQL Proxy security report
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
+        with:
+          scan-type: image
+          image-ref: gcr.io/cloud-sql-connectors/cloud-sql-proxy@sha256:e2f76afa419dafa07229fdfe7dfaf5814f68c6e4b82658669ef187d90c9c55d0
+          format: json
+          output: secure-guard-bootstrap-proxy-vulnerabilities.json
+          severity: UNKNOWN,HIGH,CRITICAL
+          vuln-type: os,library
+          scanners: vuln
+          ignore-unfixed: 'false'
+          exit-code: '0'
+      - name: Enforce Production bootstrap and Proxy image security gates
+        shell: bash
+        run: |
+          set -euo pipefail
+          for report in secure-guard-bootstrap-image-vulnerabilities.json secure-guard-bootstrap-proxy-vulnerabilities.json; do
+            test -s "$report"
+            jq -e 'type=="object" and (.Results|type=="array")' "$report" >/dev/null
+            count="$(jq '[.Results[]?.Vulnerabilities[]? | select((.Severity // "UNKNOWN") as $s | $s=="CRITICAL" or $s=="HIGH" or $s=="UNKNOWN")]|length' "$report")"
+            echo "$report C_H_U=$count"
+            [[ "$count" == 0 ]] || exit 1
+          done
+          echo 'SG_PRODUCTION_BOOTSTRAP_IMAGE_SECURITY=CI_PASS_GCP_SCAN_STILL_REQUIRED'
+      - name: Preserve Production bootstrap security evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: secure-guard-production-bootstrap-security-${{ github.run_id }}
+          path: |
+            secure-guard-bootstrap-image-vulnerabilities.json
+            secure-guard-bootstrap-proxy-vulnerabilities.json
+          if-no-files-found: warn
+          retention-days: 14
       - name: Resolve upstream Node 24 Alpine base digest (read only)
         shell: bash
         run: |
