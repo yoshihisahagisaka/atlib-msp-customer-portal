@@ -8,10 +8,14 @@ COPY src ./src
 # Preserve the approved Staging 001-005 artifact exactly. MFA 006 is CI-only.
 COPY migrations/secure_guard_runner.ts ./migrations/secure_guard_runner.ts
 COPY migrations/secure_guard/00[1-5]*.sql ./migrations/secure_guard/
+COPY migrations/secure_guard/00[1-4]*.sql ./migrations/secure_guard_production/
+COPY migrations/secure_guard_production/*.sql ./migrations/secure_guard_production/
 COPY migration-manifests/secure-guard-staging-001-005.json ./migration-manifests/secure-guard-staging-001-005.json
+COPY migration-manifests/secure-guard-production-001-006.json ./migration-manifests/secure-guard-production-001-006.json
 COPY scripts/readiness/verifySecureGuardMigrationManifest.cjs ./scripts/readiness/verifySecureGuardMigrationManifest.cjs
 RUN npm run build:secure-guard-migration
 RUN node scripts/readiness/verifySecureGuardMigrationManifest.cjs migration-manifests/secure-guard-staging-001-005.json migrations/secure_guard true
+RUN node scripts/readiness/verifySecureGuardMigrationManifest.cjs migration-manifests/secure-guard-production-001-006.json migrations/secure_guard_production true production
 
 FROM node:24-bookworm-slim AS production-deps
 WORKDIR /runtime
@@ -39,5 +43,25 @@ COPY --chown=nonroot:nonroot migrations/secure_guard/006_mfa_identity.sql ./migr
 COPY --chown=nonroot:nonroot migration-manifests/secure-guard-staging-001-006.json ./migration-manifests/secure-guard-staging-001-006.json
 RUN ["/nodejs/bin/node", "scripts/readiness/verifySecureGuardMigrationManifest.cjs", "migration-manifests/secure-guard-staging-001-006.json", "migrations/secure_guard", "true"]
 ENV SECURE_GUARD_MIGRATION_MANIFEST=/app/migration-manifests/secure-guard-staging-001-006.json
+
+# Production is an explicit target. It contains no Staging SQL or manifest.
+FROM gcr.io/distroless/nodejs24-debian13:nonroot@sha256:774b396818c5dbc4d9aba312b84d548045939ca6efdadc840a928f205116fc74 AS production
+WORKDIR /app
+ARG SOURCE_REVISION
+LABEL org.opencontainers.image.revision=$SOURCE_REVISION
+ENV NODE_ENV=production \
+    PATH=/nodejs/bin \
+    SECURE_GUARD_MIGRATION_PROFILE=production \
+    SECURE_GUARD_MIGRATIONS_DIR=/app/migrations/secure_guard_production \
+    SECURE_GUARD_MIGRATION_MANIFEST=/app/migration-manifests/secure-guard-production-001-006.json \
+    SECURE_GUARD_MIGRATION_VERIFIER=/app/scripts/readiness/verifySecureGuardMigrationManifest.cjs
+COPY --chown=nonroot:nonroot migration-runtime/package.json ./package.json
+COPY --from=production-deps --chown=nonroot:nonroot /runtime/node_modules ./node_modules
+COPY --from=build --chown=nonroot:nonroot /app/dist-secure-guard-migration ./dist-secure-guard-migration
+COPY --from=build --chown=nonroot:nonroot /app/migrations/secure_guard_production ./migrations/secure_guard_production
+COPY --from=build --chown=nonroot:nonroot /app/migration-manifests/secure-guard-production-001-006.json ./migration-manifests/secure-guard-production-001-006.json
+COPY --from=build --chown=nonroot:nonroot /app/scripts/readiness/verifySecureGuardMigrationManifest.cjs ./scripts/readiness/verifySecureGuardMigrationManifest.cjs
+USER nonroot
+CMD ["dist-secure-guard-migration/migrations/secure_guard_runner.js"]
 
 FROM migration005 AS default

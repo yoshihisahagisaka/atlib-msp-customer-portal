@@ -13,6 +13,9 @@ const stagingPath = path.join(root, 'migration-manifests/secure-guard-staging-00
 const productionPath = path.join(root, 'migration-manifests/secure-guard-production-001-006.json');
 const staging = JSON.parse(fs.readFileSync(stagingPath, 'utf8'));
 const production = JSON.parse(fs.readFileSync(productionPath, 'utf8'));
+const runner = fs.readFileSync(path.join(root, 'migrations/secure_guard_runner.ts'), 'utf8');
+const dockerfile = fs.readFileSync(path.join(root, 'Dockerfile.secure-guard-migration'), 'utf8');
+const job = fs.readFileSync(path.join(root, 'deploy/secure-guard-db-migrate-prod-once.yaml.template'), 'utf8');
 
 function withArtifact(run) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sg-prod-migration-'));
@@ -73,4 +76,34 @@ test('Production manifest rejects changed and extra SQL', () => {
     fs.writeFileSync(path.join(dir, '007_unapproved.sql'), 'SELECT 1;\n');
     assert.throws(() => verifier.verify(productionPath, dir, true, 'production'), /missing or additional migrations/);
   });
+});
+
+test('Production runner is fixed to the approved database, roles, Cloud Run Job and empty-database preflight', () => {
+  for (const value of [
+    'secumie-sg-shared-prod-db/secure_guard', 'secure_guard_migration_prod',
+    'secure_guard_runtime_prod', 'secure_guard_overage_prod',
+    'secure-guard-db-migrate-prod-once', 'SECURE_GUARD_MIGRATION_PRODUCTION_APPROVED',
+    'SECURE_GUARD_MIGRATION_OFFLINE_CI', 'CLOUD_RUN_JOB', 'CLOUD_RUN_EXECUTION',
+    'CLOUD_RUN_TASK_INDEX', 'CLOUD_RUN_TASK_COUNT', 'CLOUD_RUN_TASK_ATTEMPT',
+    'Secure Guard production migration requires an empty database',
+    'Secure Guard production migration database isolation mismatch',
+  ]) assert.match(runner, new RegExp(value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  assert.match(runner, /execFileSync\(process\.execPath,[\s\S]*profile/);
+  assert.ok(runner.indexOf('execFileSync(process.execPath') < runner.indexOf('createSecureGuardDatabasePool(settings)'));
+});
+
+test('Production image and one-shot Job contain only the fixed production artifact and safe disabled approvals', () => {
+  assert.match(dockerfile, /AS production/);
+  assert.match(dockerfile, /migrations\/secure_guard_production/);
+  assert.match(dockerfile, /secure-guard-production-001-006\.json/);
+  assert.match(dockerfile, /USER nonroot/);
+  assert.match(job, /name: secure-guard-db-migrate-prod-once/);
+  assert.match(job, /secure_guard_migration_prod/);
+  assert.match(job, /secure-guard-prod-db-migration-password/);
+  assert.match(job, /SECURE_GUARD_MIGRATION_APPROVED, value: 'false'/);
+  assert.match(job, /SECURE_GUARD_MIGRATION_PRODUCTION_APPROVED, value: 'false'/);
+  assert.match(job, /taskCount: 1/);
+  assert.match(job, /parallelism: 1/);
+  assert.match(job, /maxRetries: 0/);
+  assert.doesNotMatch(job, /runtime-password|overage-password|bootstrap-password|Scheduler/i);
 });

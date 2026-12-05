@@ -16,22 +16,28 @@ on:
       - feat/sg-staging-mfa-006-candidate-20261129
       - feat/sg-staging-mfa-app-20261129
       - fix/sg-mfa-auth-ui-20261129
+      - feat/secure-guard-prod-bootstrap-20261205
+      - feat/secure-guard-prod-migration-prep-20261205
     paths:
       - 'src/**'
       - 'public/**'
       - 'test/**'
       - 'migrations/secure_guard/**'
+      - 'migrations/secure_guard_production/**'
       - 'migrations/secure_guard_runner.ts'
       - 'migration-runtime/**'
       - 'bootstrap-runtime/**'
       - 'migration-manifests/secure-guard-staging-001-005.json'
       - 'migration-manifests/secure-guard-staging-001-006.json'
+      - 'migration-manifests/secure-guard-production-001-006.json'
       - 'cloudbuild.secure-guard-migration.yaml'
+      - 'cloudbuild.secure-guard-migration-production.yaml'
       - 'Dockerfile'
       - 'Dockerfile.secure-guard-migration'
       - 'Dockerfile.secure-guard-bootstrap'
       - 'cloudbuild.secure-guard-bootstrap-production.yaml'
       - 'deploy/secure-guard-db-bootstrap-prod-once.yaml.template'
+      - 'deploy/secure-guard-db-migrate-prod-once.yaml.template'
       - 'scripts/readiness/verifySecureGuardMigrationManifest.cjs'
       - 'package.json'
       - 'package-lock.json'
@@ -52,6 +58,7 @@ on:
       - feat/sg-staging-mfa-app-20261129
       - fix/sg-mfa-auth-ui-20261129
       - feat/secure-guard-prod-bootstrap-20261205
+      - feat/secure-guard-prod-migration-prep-20261205
 
 permissions:
   contents: read
@@ -158,6 +165,11 @@ jobs:
           docker build --file Dockerfile.secure-guard-migration --target migration006
           --build-arg SOURCE_REVISION=${{ env.REVIEWED_SHA }}
           --tag secure-guard-migration-ci:006 .
+      - name: Build explicit Production migration image
+        run: >-
+          docker build --file Dockerfile.secure-guard-migration --target production
+          --build-arg SOURCE_REVISION=${{ env.REVIEWED_SHA }}
+          --tag secure-guard-migration-ci:production .
       - name: Isolated PG16 migration and role-boundary acceptance
         run: npm run test:secure-guard-db-e2e
         env:
@@ -179,6 +191,24 @@ jobs:
         env:
           CI: 'true'
           SECURE_GUARD_MIGRATION_IMAGE_E2E_ENABLED: 'true'
+      - name: Production migration image fresh-database and fail-closed acceptance
+        run: npm run test:secure-guard-prod-migration-image-e2e
+        env:
+          CI: 'true'
+          SECURE_GUARD_PROD_MIGRATION_IMAGE_E2E_ENABLED: 'true'
+      - name: Verify Production migration runtime contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm --network none --entrypoint node secure-guard-migration-ci:production -e '
+            const fs=require("node:fs"),assert=require("node:assert/strict");
+            assert.match(process.versions.node,/^24\./);
+            assert.equal(process.getuid(),65532);
+            assert.deepEqual(require("/app/package.json").dependencies,{pg:"8.22.0"});
+            assert.equal(fs.existsSync("/app/migrations/secure_guard"),false);
+            assert.equal(fs.existsSync("/app/migration-manifests/secure-guard-staging-001-006.json"),false);
+            assert.equal(fs.readdirSync("/app/migrations/secure_guard_production").length,6);
+          '
       - name: Verify pinned Distroless migration runtime
         shell: bash
         run: |
@@ -428,26 +458,41 @@ jobs:
           scanners: vuln
           ignore-unfixed: 'false'
           exit-code: '0'
+      - name: Trivy Production migration image security report (all severities)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
+        with:
+          scan-type: image
+          image-ref: secure-guard-migration-ci:production
+          format: json
+          output: secure-guard-production-migration-image-vulnerabilities.json
+          severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
+          vuln-type: os,library
+          scanners: vuln
+          ignore-unfixed: 'false'
+          exit-code: '0'
       - name: Preserve migration image scan evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: secure-guard-migration-image-security-${{ github.run_id }}
-          path: secure-guard-migration-image-vulnerabilities.json
+          path: |
+            secure-guard-migration-image-vulnerabilities.json
+            secure-guard-production-migration-image-vulnerabilities.json
           if-no-files-found: warn
           retention-days: 14
       - name: Enforce migration image security gate
         shell: bash
         run: |
           set -euo pipefail
-          report=secure-guard-migration-image-vulnerabilities.json
-          test -s "$report"
-          jq -e 'type=="object" and (.Results|type=="array") and (.Results|length>0)' "$report" >/dev/null
-          jq -r '[.Results[]?.Vulnerabilities[]?] | group_by(.Severity // "UNKNOWN") | map({severity:(.[0].Severity // "UNKNOWN"),count:length})' "$report"
-          jq -r '.Results[]?.Vulnerabilities[]? | select((.Severity // "UNKNOWN") as $s | $s=="CRITICAL" or $s=="HIGH" or $s=="UNKNOWN") | [.Severity,.VulnerabilityID,.PkgName,.InstalledVersion,(.FixedVersion // "UNFIXED")] | @tsv' "$report"
-          count="$(jq '[.Results[]?.Vulnerabilities[]? | select((.Severity // "UNKNOWN") as $s | $s=="CRITICAL" or $s=="HIGH" or $s=="UNKNOWN")]|length' "$report")"
-          if [[ "$count" != 0 ]]; then
-            echo "SG_MIGRATION_IMAGE_SECURITY=STOP_RESIDUAL_REVIEW_REQUIRED"
-            exit 1
-          fi
+          for report in secure-guard-migration-image-vulnerabilities.json secure-guard-production-migration-image-vulnerabilities.json; do
+            test -s "$report"
+            jq -e 'type=="object" and (.Results|type=="array") and (.Results|length>0)' "$report" >/dev/null
+            jq -r '[.Results[]?.Vulnerabilities[]?] | group_by(.Severity // "UNKNOWN") | map({severity:(.[0].Severity // "UNKNOWN"),count:length})' "$report"
+            jq -r '.Results[]?.Vulnerabilities[]? | select((.Severity // "UNKNOWN") as $s | $s=="CRITICAL" or $s=="HIGH" or $s=="UNKNOWN") | [.Severity,.VulnerabilityID,.PkgName,.InstalledVersion,(.FixedVersion // "UNFIXED")] | @tsv' "$report"
+            count="$(jq '[.Results[]?.Vulnerabilities[]? | select((.Severity // "UNKNOWN") as $s | $s=="CRITICAL" or $s=="HIGH" or $s=="UNKNOWN")]|length' "$report")"
+            if [[ "$count" != 0 ]]; then
+              echo "SG_MIGRATION_IMAGE_SECURITY=STOP_RESIDUAL_REVIEW_REQUIRED report=$report"
+              exit 1
+            fi
+          done
           echo "SG_MIGRATION_IMAGE_SECURITY=CI_PASS_GCP_SCAN_STILL_REQUIRED"
