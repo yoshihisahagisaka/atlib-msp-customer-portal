@@ -56,6 +56,46 @@ test('MSP auto-sync requires an MSP grant, rejects supplied IDs, and never write
   }
 });
 
+test('production DNSFilter write gates run inside authenticated Router handlers', async () => {
+  for (const admin of [true, false]) {
+    let databaseWrites = 0; let apiWrites = 0;
+    const app = express(); app.use(express.json()); app.use(cookieParser());
+    app.use('/api/secure-guard', createSecureGuardRouter({
+      identityService: { verifySession: () => ({ userId: 'msp-user', sessionVersion: 1 }), verifyActiveSession: async () => ({ id: 'msp-user', status: 'active', sessionVersion: 1 }) },
+      repo: {
+        hasActiveMspAdminGrant: async () => admin,
+        createProvisioningDraft: async () => { databaseWrites++; },
+        findActiveDnsFilterOrganization: async () => { databaseWrites++; return '10222523'; },
+        recordSystemAudit: async () => { databaseWrites++; },
+      },
+      managementClient: {
+        createOrganization: async () => { apiWrites++; },
+        createNetwork: async () => { apiWrites++; },
+      },
+      organizationCreateEnabled: false,
+      siteCreateEnabled: false,
+      inventoryClient: {}, mailer: {}, portalBaseUrl: 'https://portal.example.test',
+    }));
+    const server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+    try {
+      for (const route of [
+        '/api/secure-guard/admin/dnsfilter/organizations',
+        '/api/secure-guard/ADMIN/DNSFILTER/ORGANIZATIONS/',
+        '/api/secure-guard/admin/organizations/org-1/sites',
+        '/api/secure-guard/ADMIN/ORGANIZATIONS/org-1/SITES/',
+      ]) {
+        const response = await fetch(`http://127.0.0.1:${server.address().port}${route}`, {
+          method: 'POST', headers: { Cookie: 'secure_guard_session=test', 'Content-Type': 'application/json' }, body: '{}',
+        });
+        assert.equal(response.status, admin ? 503 : 403, route);
+        assert.deepEqual(await response.json(), { error: admin ? 'DNSFILTER_WRITE_NOT_ENABLED' : 'MSP_SCOPE_DENIED' });
+      }
+      assert.equal(databaseWrites, 0);
+      assert.equal(apiWrites, 0);
+    } finally { await new Promise((resolve, reject) => server.close((e) => e ? reject(e) : resolve())); }
+  }
+});
+
 test('management screen never contains an API-key input or secret API route', () => {
   const fs = require('node:fs'); const path = require('node:path');
   const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'secure-guard-admin.html'), 'utf8');

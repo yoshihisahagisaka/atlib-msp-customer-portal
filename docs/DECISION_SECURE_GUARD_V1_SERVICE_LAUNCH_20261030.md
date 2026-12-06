@@ -91,3 +91,15 @@
 - Policy `1510300`の手動変更後の表示名は **`aSG - Standard Security`**。いずれも今回変更されたのは名称のみで、ID、利用先、Page Type、Redirect URL、その他設定の変更報告はない。
 - `70676`はExternal redirect方式で3 Networksに割当、`70675`はHosted既定ページでUnassigned（画面確認時点）。`70675`に独自ロゴ／通知メールは未設定。Redirect先 `https://www.atlib.jp/secure-guard/blocked/` の到達・表示は未検証。
 - 試用資産は依然として最終cleanup候補。名称変更を本番転用の承認と解釈せず、Site POST／DELETE／Production移行のSTOPを維持する。
+
+## 2026-12-06 production application profile
+
+- The production process uses `SECURE_GUARD_PRODUCTION_ISOLATED=true` and starts the Secure Guard application before the legacy Portal configuration is loaded.
+- It is fixed to project `msp-zabbix`, the production target confirmation for `secumie-sg-shared-prod-db/secure_guard`, database role `secure_guard_runtime_prod`, loopback proxy port 5432, and pool maximum 2.
+- JWT, MFA encryption/pepper, SMTP with required TLS, HTTPS origin, DNSFilter API key, and MSP ID 11473 are mandatory startup gates. Missing or mismatched values stop the process before it listens.
+- The profile mounts only Secure Guard authentication, tenant-scoped APIs, UI assets, audit and the existing verified DNSFilter clients. Legacy Portal DB, Zabbix, Google OAuth, and monthly-report startup dependencies are not loaded.
+- DNSFilter Organization creation remains disabled because the paid SKU/quantity contract is not confirmed. Site creation and queued Agent uninstall remain disabled by default and require explicit deployment flags; Agent uninstall also requires the general DNSFilter write gate.
+- Manual Slack delivery remains disabled. The existing dedicated overage job remains the only notification owner.
+- This implementation and offline validation do not authorize a deploy, traffic change, migration, or production database continuation. Production remains NO-GO.
+
+Evidence: `test/secureGuardProductionRuntime.test.cjs` plus the existing identity, MFA, tenant-scope, DNSFilter, audit, log-redaction and regression suites.
