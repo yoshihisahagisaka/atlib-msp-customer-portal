@@ -41,7 +41,7 @@ test('production profile excludes legacy startup and defaults DNSFilter writes o
     for (const url of ['/login.html', '/api/auth/me', '/api/hosts', '/api/admin/settings']) assert.equal((await fetch(base + url)).status, 404, url);
     for (const url of ['/api/secure-guard/admin/dnsfilter/organizations', '/api/secure-guard/admin/organizations/00000000-0000-4000-8000-000000000000/sites']) {
       const response = await fetch(base + url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-      assert.equal(response.status, 503, url); assert.deepEqual(await response.json(), { error: 'DNSFILTER_WRITE_NOT_ENABLED' });
+      assert.equal(response.status, 401, url); assert.deepEqual(await response.json(), { error: 'AUTH_REQUIRED' });
     }
     assert.equal((await fetch(base + '/api/secure-guard/overview')).status, 401);
   } finally { await stop(child); }

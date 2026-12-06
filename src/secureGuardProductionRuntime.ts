@@ -91,23 +91,15 @@ export async function startIsolatedSecureGuardProduction(): Promise<void> {
   app.use(cookieParser());
   app.get('/healthz', (_req, res) => res.status(200).send('ok'));
   app.get('/', (_req, res) => res.redirect('/secure-guard-login.html'));
-  app.use('/api/secure-guard', (req, res, next) => {
-    if (req.path.startsWith('/auth/')) res.set('Cache-Control', 'no-store');
-    // Paid Organization provisioning is not part of V1. Site/agent writes are
-    // separately opt-in and remain off by default even with valid credentials.
-    const organizationCreate = req.method === 'POST' && req.path === '/admin/dnsfilter/organizations';
-    const siteCreate = req.method === 'POST' && /^\/admin\/organizations\/[^/]+\/sites$/.test(req.path);
-    if (organizationCreate || (siteCreate && !dnsFilterWrites)) {
-      res.status(503).json({ error: 'DNSFILTER_WRITE_NOT_ENABLED' }); return;
-    }
-    next();
-  });
+  app.use('/api/secure-guard/auth', (_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
   app.use('/api/secure-guard/auth', createSecureGuardAuthRouter(identity, true));
   app.use('/api/secure-guard', createSecureGuardRouter({
     identityService: identity,
     repo,
     inventoryClient: new DnsFilterInventoryClient(apiKey),
     managementClient: new DnsFilterManagementClient(projectId, env.DNSFILTER_MSP_ID, () => apiKey),
+    organizationCreateEnabled: false,
+    siteCreateEnabled: dnsFilterWrites,
     roamingUsageClient: new DnsFilterRoamingUsageClient(projectId, () => apiKey),
     agentUninstallClient: new DnsFilterAgentUninstallClient(apiKey),
     agentUninstallEnabled: agentUninstall,

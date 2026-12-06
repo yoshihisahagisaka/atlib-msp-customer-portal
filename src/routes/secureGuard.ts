@@ -74,6 +74,8 @@ export function createSecureGuardRouter(input: {
   mailer: Pick<Mailer, 'sendSecureGuardInvitationEmail'> & Partial<Pick<Mailer, 'sendSecureGuardMfaResetEmail'>>;
   portalBaseUrl: string;
   managementClient?: DnsFilterManagementClient;
+  organizationCreateEnabled?: boolean;
+  siteCreateEnabled?: boolean;
   roamingUsageClient?: DnsFilterRoamingUsageClient;
   overageStore?: Pick<SecureGuardOverageStore, 'listOpen' | 'markInProgress'>;
   licenseAlertSlack?: SecureGuardLicenseSlack;
@@ -280,6 +282,7 @@ export function createSecureGuardRouter(input: {
     catch { res.status(500).json({ error: 'ORGANIZATION_SYNC_OUTCOME_UNKNOWN' }); }
   });
   router.post('/admin/dnsfilter/organizations', requireIdentity, requireMspAdmin(input.repo), async (req, res) => {
+    if (input.organizationCreateEnabled === false) return void res.status(503).json({ error: 'DNSFILTER_WRITE_NOT_ENABLED' });
     const parsed = provisioningSchema.safeParse(req.body); if (!parsed.success) return void res.status(400).json({ error: 'INVALID_REQUEST' });
     const draft = await input.repo.createProvisioningDraft(req.secureGuardUserId!, parsed.data.organizationName);
     try { const remote = await management().createOrganization(parsed.data.organizationName); const local = await input.repo.finalizeProvisioning(req.secureGuardUserId!, draft.id, remote.id); res.status(201).json(local); }
@@ -304,6 +307,7 @@ export function createSecureGuardRouter(input: {
     try { res.json({ sites: await management().listNetworks(dnsId) }); } catch { res.status(502).json({ error: 'DNSFILTER_UNAVAILABLE' }); }
   });
   router.post('/admin/organizations/:organizationId/sites', requireIdentity, requireMspAdmin(input.repo), async (req, res) => {
+    if (input.siteCreateEnabled === false) return void res.status(503).json({ error: 'DNSFILTER_WRITE_NOT_ENABLED' });
     const parsed = networkSchema.safeParse(req.body); if (!parsed.success) return void res.status(400).json({ error: 'INVALID_REQUEST' });
     const dnsId = await input.repo.findActiveDnsFilterOrganization(req.params.organizationId!); if (!dnsId) return void res.status(404).json({ error: 'DNSFILTER_MAPPING_NOT_FOUND' });
     try {
