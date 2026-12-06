@@ -182,6 +182,9 @@ test('explicit Staging MFA profile admits only fixed auth routes without externa
   }
 });
 
+// Keep both isolated runtime profiles in the standard regression command.
+require('./secureGuardProductionRuntime.test.cjs');
+
 test('explicit Staging MFA fails closed on incorrect target, principal or absent secret', async () => {
   for (const override of [
     { K_SERVICE: 'production' },

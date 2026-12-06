@@ -1,5 +1,6 @@
 import path from 'path';
 import { startIsolatedSecureGuardStaging } from './secureGuardStagingRuntime';
+import { startIsolatedSecureGuardProduction } from './secureGuardProductionRuntime';
 import express from 'express';
 import cookieParser from 'cookie-parser';
 import pinoHttp from 'pino-http';
@@ -57,11 +58,22 @@ async function main(): Promise<void> {
   // Same server entrypoint, one shared SG app for all tenants.
   // Staging isolation is explicit; legacy Portal startup is unchanged.
   const stagingMode = process.env.SECURE_GUARD_STAGING_ISOLATED;
+  const productionMode = process.env.SECURE_GUARD_PRODUCTION_ISOLATED;
   if (stagingMode !== undefined && stagingMode !== 'true' && stagingMode !== 'false') {
     throw new Error('Invalid SECURE_GUARD_STAGING_ISOLATED');
   }
+  if (productionMode !== undefined && productionMode !== 'true' && productionMode !== 'false') {
+    throw new Error('Invalid SECURE_GUARD_PRODUCTION_ISOLATED');
+  }
+  if (stagingMode === 'true' && productionMode === 'true') {
+    throw new Error('Secure Guard runtime profiles are mutually exclusive');
+  }
   if (stagingMode === 'true') {
     await startIsolatedSecureGuardStaging();
+    return;
+  }
+  if (productionMode === 'true') {
+    await startIsolatedSecureGuardProduction();
     return;
   }
   const config = await loadConfig();

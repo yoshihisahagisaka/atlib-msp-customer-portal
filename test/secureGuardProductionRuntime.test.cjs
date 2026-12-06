@@ -1,0 +1,57 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const net = require('node:net');
+const { spawn } = require('node:child_process');
+
+async function unusedPort() {
+  const server = net.createServer();
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  await new Promise((resolve) => server.close(resolve));
+  return port;
+}
+function runProduction(overrides = {}) {
+  return spawn(process.execPath, [path.join(__dirname, '../dist/server.js')], { cwd: path.join(__dirname, '..'), env: {
+    PATH: process.env.PATH, NODE_ENV: 'production', SECURE_GUARD_PRODUCTION_ISOLATED: 'true',
+    SECURE_GUARD_PRODUCTION_TARGET_CONFIRMATION: 'msp-zabbix:asia-northeast1:secumie-sg-shared-prod-db/secure_guard',
+    SECURE_GUARD_DB_MODE: 'dedicated', SECURE_GUARD_DB_REQUIRE_DEDICATED: 'true', SECURE_GUARD_DB_NAME: 'secure_guard',
+    SECURE_GUARD_DB_HOST: '127.0.0.1', SECURE_GUARD_DB_PORT: '5432', SECURE_GUARD_DB_USER: 'secure_guard_runtime_prod',
+    SECURE_GUARD_DB_PASSWORD: 'synthetic-not-production', SECURE_GUARD_DB_MAX_CONNECTIONS: '2',
+    SECURE_GUARD_JWT_SECRET: 'synthetic-production-session-key-for-tests-only', SECURE_GUARD_BASE_URL: 'https://secure-guard.example.test/',
+    SECURE_GUARD_MFA_ENCRYPTION_KEY_V1: Buffer.alloc(32, 1).toString('base64'), SECURE_GUARD_MFA_OTP_PEPPER: Buffer.alloc(32, 2).toString('base64'),
+    SECURE_GUARD_SMTP_HOST: 'smtp.example.test', SECURE_GUARD_SMTP_PORT: '587', SECURE_GUARD_SMTP_USER: 'synthetic',
+    SECURE_GUARD_SMTP_PASSWORD: 'synthetic', SECURE_GUARD_SMTP_FROM: 'secure-guard@example.test',
+    DNSFILTER_API_KEY: 'synthetic', DNSFILTER_MSP_ID: '11473', GCP_PROJECT_ID: 'msp-zabbix', ...overrides,
+  }, stdio: ['ignore', 'pipe', 'pipe'] });
+}
+async function waitReady(url, child) {
+  for (let i = 0; i < 80; i++) { if (child.exitCode !== null) throw new Error('production server exited');
+    try { if ((await fetch(url, { signal: AbortSignal.timeout(250) })).status === 200) return; } catch {}
+    await new Promise((resolve) => setTimeout(resolve, 50)); }
+  throw new Error('production server not ready');
+}
+async function stop(child) { if (child.exitCode === null) { child.kill('SIGTERM'); await new Promise((resolve) => child.once('exit', resolve)); } }
+
+test('production profile excludes legacy startup and defaults DNSFilter writes off', async () => {
+  const port = await unusedPort(); const child = runProduction({ PORT: String(port) }); child.stdout.resume(); child.stderr.resume();
+  const base = `http://127.0.0.1:${port}`;
+  try { await waitReady(base + '/healthz', child);
+    assert.equal((await fetch(base + '/secure-guard-login.html')).status, 200);
+    for (const url of ['/login.html', '/api/auth/me', '/api/hosts', '/api/admin/settings']) assert.equal((await fetch(base + url)).status, 404, url);
+    for (const url of ['/api/secure-guard/admin/dnsfilter/organizations', '/api/secure-guard/admin/organizations/00000000-0000-4000-8000-000000000000/sites']) {
+      const response = await fetch(base + url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      assert.equal(response.status, 503, url); assert.deepEqual(await response.json(), { error: 'DNSFILTER_WRITE_NOT_ENABLED' });
+    }
+    assert.equal((await fetch(base + '/api/secure-guard/overview')).status, 401);
+  } finally { await stop(child); }
+});
+
+test('production profile fails closed on target and secret contract drift', async () => {
+  for (const values of [{ SECURE_GUARD_PRODUCTION_TARGET_CONFIRMATION: 'wrong' }, { SECURE_GUARD_DB_NAME: 'secure_guard_staging' },
+    { SECURE_GUARD_DB_USER: 'secure_guard_runtime_staging' }, { SECURE_GUARD_MFA_OTP_PEPPER: '' }, { SECURE_GUARD_SMTP_HOST: '' },
+    { DNSFILTER_MSP_ID: '999' }, { SECURE_GUARD_AGENT_UNINSTALL_ENABLED: 'true' }]) {
+    const child = runProduction({ PORT: '0', ...values }); let stderr = ''; child.stderr.on('data', (x) => { stderr += String(x); }); child.stdout.resume();
+    const code = await new Promise((resolve) => child.once('exit', resolve)); assert.notEqual(code, 0); assert.match(stderr, /Fatal startup error:/);
+  }
+});
