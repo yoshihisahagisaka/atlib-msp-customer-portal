@@ -33,6 +33,9 @@ on:
       - 'cloudbuild.secure-guard-bootstrap-production.yaml'
       - 'deploy/secure-guard-db-bootstrap-prod-once.yaml.template'
       - 'scripts/readiness/verifySecureGuardMigrationManifest.cjs'
+      - 'scripts/readiness/secureGuardProductionAcceptanceOperator.ps1'
+      - 'scripts/readiness/secureGuardProductionAcceptance.sql'
+      - 'scripts/readiness/secureGuardConnectionDenied.cjs'
       - 'package.json'
       - 'package-lock.json'
       - 'tsconfig.secure-guard-migration.json'
@@ -121,6 +124,8 @@ jobs:
           echo "APP_DEPENDENCY_LOCKFILE=IMMUTABLE_PASS"
       - name: Offline regression suite
         run: npm test
+      - name: Production operator offline contract
+        run: npm run test:secure-guard-prod-operator
       - name: Compile legacy monthly-report batch for Zod4 compatibility
         run: npm run build:batch
       - name: Dedicated SG migration typecheck
@@ -172,6 +177,13 @@ jobs:
           CI: 'true'
           NODE_ENV: 'test'
           SECURE_GUARD_PROD_BOOTSTRAP_E2E_ENABLED: 'true'
+          SECURE_GUARD_DB_E2E_HOST: '127.0.0.1'
+          SECURE_GUARD_DB_E2E_PORT: '55432'
+      - name: Isolated PG16 Production operator SQLSTATE acceptance
+        run: npm run test:secure-guard-prod-operator-e2e
+        env:
+          CI: 'true'
+          SECURE_GUARD_PROD_OPERATOR_E2E_ENABLED: 'true'
           SECURE_GUARD_DB_E2E_HOST: '127.0.0.1'
           SECURE_GUARD_DB_E2E_PORT: '55432'
       - name: Dedicated migration image startup and replay acceptance

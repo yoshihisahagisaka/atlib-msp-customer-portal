@@ -1,0 +1,55 @@
+# Secure Guard Production acceptance operator correction (2026-12-07)
+
+Status: offline implementation complete; Production execution remains **NO-GO**.
+
+## Canonical and preserved assets
+
+- Base: PR #25 commit `12cbe325e156f94d1aa1e4f628bacd1dcb177e62`.
+- The fixed Step 1 remains external and is accepted only when its SHA-256 is
+  `94f6f0c101285b5565a4d29eb833c8f59bf32f1b41d9c8e4f2569321ea65e167`.
+- The committed Step 2 is not included or executed by this operator.
+- PR #25 and PR #26 branches are not modified.
+
+## Corrected contract
+
+The former local operator contained a comment-only readback placeholder and
+treated a matching error string as SQLSTATE evidence. It is superseded by:
+
+- `secureGuardProductionAcceptance.sql`: a repeatable-read, read-only
+  transaction that verifies the exact database, role, membership, capacity,
+  database ACL, Cloud SQL management schema ACL, SG schema ACL, empty database,
+  absent ledger, TLS session, one success marker, and one COMMIT.
+- `secureGuardConnectionDenied.cjs`: a connection-only `pg.Client` helper. It
+  sends no query and accepts only the server ErrorResponse pair
+  `code=42501`, `severity=FATAL`. TLS CA verification is mandatory.
+- `secureGuardProductionAcceptanceOperator.ps1`: fixed target/role/secret map,
+  Step 1 hash gate, psql 16 gate, strict SQL output contract, real role
+  authentication, six cross-database denial checks, and fail-closed cleanup.
+
+## PostgreSQL 16 evidence
+
+An isolated PostgreSQL 16 server was used on 2026-12-07 JST. A login role was
+denied CONNECT to a real database. Results:
+
+- `psql 16` with `VERBOSITY=verbose`: non-zero startup failure, but no literal
+  structured `42501` in stderr.
+- Existing locked `pg`/`pg-protocol`: the same server ErrorResponse exposed
+  `code=42501` and `severity=FATAL`.
+- No production, GCP, Secret Manager, IAM, or network operation was performed.
+
+This proves why psql remains the administrator/readback client while the
+existing `pg.Client` implementation is reused only for connection-denial
+classification.
+
+## Verification
+
+- PowerShell 5.1 parser: 0 errors.
+- Operator static/negative contract: 4 PASS.
+- Real PostgreSQL 16 SQLSTATE integration: 1 PASS.
+- Existing `npm test`: PASS.
+- Secure Guard migration typecheck: PASS.
+- `git diff --check`: PASS.
+
+The integration workflow runs the operator contract and real PG16 SQLSTATE
+test. Production connection, Step 1 execution, Migration, Deploy, Traffic, and
+Merge remain prohibited pending the owner review of this independent Draft PR.
