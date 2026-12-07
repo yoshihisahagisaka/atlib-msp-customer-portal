@@ -16,6 +16,7 @@ on:
       - feat/sg-staging-mfa-006-candidate-20261129
       - feat/sg-staging-mfa-app-20261129
       - fix/sg-mfa-auth-ui-20261129
+      - feat/secure-guard-prod-bootstrap-20261205
     paths:
       - 'src/**'
       - 'public/**'
