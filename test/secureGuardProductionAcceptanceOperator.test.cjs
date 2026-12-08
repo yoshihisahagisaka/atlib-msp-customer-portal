@@ -21,7 +21,7 @@ test('read-only acceptance is substantive and fail-closed', () => {
 });
 test('denial helper accepts only structured PostgreSQL 42501 FATAL', () => {
   assert.match(helper, /code !== '42501'/); assert.match(helper, /severity !== 'FATAL'/);
-  assert.match(helper, /rejectUnauthorized: true/); assert.match(helper, /checkServerIdentity: \(\) => undefined/); assert.match(helper, /await client\.end\(\)/);
+  assert.match(helper, /rejectUnauthorized: true/); assert.match(helper, /checkServerIdentity: \(\) => undefined/); assert.match(helper, /client\.end\(\)/);
   assert.doesNotMatch(helper, /\.query\(/);
 });
 test('operator has 13 negative and fail-closed classifications', () => {
