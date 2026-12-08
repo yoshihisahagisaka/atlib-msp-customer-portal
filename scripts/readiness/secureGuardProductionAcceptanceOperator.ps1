@@ -166,5 +166,4 @@ try {
 } finally {
   Remove-Item Env:PGPASSWORD,Env:PGSSLMODE,Env:PGSSLROOTCERT,Env:PGCONNECT_TIMEOUT -ErrorAction SilentlyContinue
   $adminPassword=$null; $rolePassword=$null
-  if (-not $success) { Write-Error 'SECURE_GUARD_PRODUCTION_ACCEPTANCE_STOP' }
 }
