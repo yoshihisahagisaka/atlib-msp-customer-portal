@@ -53,3 +53,39 @@ classification.
 The integration workflow runs the operator contract and real PG16 SQLSTATE
 test. Production connection, Step 1 execution, Migration, Deploy, Traffic, and
 Merge remain prohibited pending the owner review of this independent Draft PR.
+
+## 2026-12-08 final isolated acceptance
+
+The full-path test now runs in its own disposable PostgreSQL 16 service, so
+Staging roles and databases from unrelated tests cannot satisfy or contaminate
+the Production fixture. Before the operator starts, the test records and
+asserts the complete 3 SG / 8 SECU role set, attributes, limits, zero SG
+memberships, database states, TLS, `max_connections=400`, database ACL count,
+schema ACL count, and zero SG sessions.
+
+The actual operator completed its normal path over TLS. Thirteen negative
+process executions were also performed: nine preflight/asset/secret failures
+and four failures after fail-closed was armed. Every armed failure returned the
+database to `datallowconn=false` with zero sessions. The fixture cleanup then
+removed only the databases and roles it created.
+
+The reviewed Windows Production entry point is committed as
+`secureGuardProductionAcceptanceLauncher.ps1`. It fixes the project, region,
+instance, VM, IAP/PuTTY forwarding path and local port; verifies RUNNABLE,
+PostgreSQL 16, backup, PITR, no competing operation and Cloud Run readiness;
+uses the instance CA with `verify-ca`; invokes the fixed operator; checks
+services again; and verifies tunnel/listener, CA and environment cleanup.
+It was not executed against GCP in this offline task.
+
+Raw-byte SHA-256 values:
+
+- launcher: `faf088ce34b4dc371ce9589cc9ebce6a8ea3adafb11202670845bd77c526bb66`
+- operator: `73bf54d34d3dd913d427fba4b11c0b8329b0d081b263edf6cb26d0d58c81c23b`
+- asset manifest: `4ab59c7fba920af05bf8ccf373e9d4b1559084571e93947d5fd1bfe3c5152e60`
+- fixed Step 1: `94f6f0c101285b5565a4d29eb833c8f59bf32f1b41d9c8e4f2569321ea65e167`
+- read-only acceptance SQL: `0df7568d539927db8655b5d8c908cae77a94ca01e1953b442b263c4c9fd6c6eb`
+- denial helper: `6942c3b824f29eb5faf09325cc80acd249269a1d2c255c770c80f3f0f8c7122a`
+- dynamic E2E: `ff4b253eed623edad0918747bd56035865da572625ff3ed3ba8dd4a00023e36a`
+
+CI evidence: run `47995630888`, job `147238160076`, PASS in 49 seconds.
+Production remains **NO-GO** and the Migration Security Gate remains in force.
