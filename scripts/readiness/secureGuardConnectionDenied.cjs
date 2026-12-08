@@ -28,6 +28,13 @@ async function main() {
     application_name: 'secure-guard-production-denial-acceptance',
   });
   let closed = false;
+  const close = async () => {
+    await Promise.race([
+      client.end(),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('CONNECTION_CLOSE_TIMEOUT')), 5_000)),
+    ]);
+    closed = true;
+  };
   try {
     await client.connect();
     process.stderr.write('SG_DENY_STOP:CONNECTION_ALLOWED\n');
@@ -41,12 +48,12 @@ async function main() {
       return;
     }
     let closeError;
-    try { await client.end(); closed = true; } catch (error) { closeError = error; }
+    try { await close(); } catch (error) { closeError = error; }
     if (closeError) throw new Error('CONNECTION_CLOSE_FAILED');
     process.stdout.write(JSON.stringify({ result: 'DENIED', code, severity, database: expectedDatabase, user: expectedUser }) + '\n');
     return;
   } finally {
-    if (!closed) { await client.end(); closed = true; }
+    if (!closed) await close();
   }
 }
 
