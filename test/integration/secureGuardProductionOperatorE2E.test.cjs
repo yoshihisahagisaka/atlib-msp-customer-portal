@@ -40,7 +40,7 @@ async function setup(){
 
 test('real TLS PG16 operator completes and fail-closes an actual negative path',{timeout:90000},async()=>{
  assert.equal(process.env.SECURE_GUARD_PROD_OPERATOR_FULL_E2E_ENABLED,'true');await setup();
- const psqlPath=spawnSync('which',['psql'],{encoding:'utf8'}).stdout.trim();
+ const psqlPath=process.env.SG_OPERATOR_TEST_PSQL||spawnSync('which',['psql'],{encoding:'utf8'}).stdout.trim();
  assert.ok(path.isAbsolute(psqlPath),`psql absolute path was not resolved: ${psqlPath}`);
  const temp=fs.mkdtempSync(path.join(os.tmpdir(),'sg-operator-e2e-'));
  try{

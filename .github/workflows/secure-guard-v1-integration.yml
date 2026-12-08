@@ -118,6 +118,13 @@ jobs:
           echo "APP_LOCKFILE=VERIFIED"
       - name: Install locked dependencies
         run: npm ci
+      - name: Install PostgreSQL 16 client for Production operator E2E
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install --yes postgresql-client-16
+          /usr/lib/postgresql/16/bin/psql --version | grep -E '^psql \(PostgreSQL\) 16\.'
       - name: Enable TLS and Production capacity in isolated PostgreSQL 16
         shell: bash
         run: |
@@ -208,6 +215,7 @@ jobs:
           SECURE_GUARD_PROD_OPERATOR_FULL_E2E_ENABLED: 'true'
           SECURE_GUARD_DB_E2E_PORT: '55432'
           SG_OPERATOR_TEST_CA: /tmp/sg-operator-ca.crt
+          SG_OPERATOR_TEST_PSQL: /usr/lib/postgresql/16/bin/psql
       - name: Dedicated migration image startup and replay acceptance
         run: npm run test:secure-guard-migration-image-e2e
         env:
