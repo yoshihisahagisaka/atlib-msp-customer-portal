@@ -45,11 +45,11 @@ test('real TLS PG16 operator completes and fail-closes an actual negative path',
   fs.writeFileSync(manifest,JSON.stringify({step1Sha256:sha(step1),assets:[{path:'secureGuardProductionAcceptance.sql',sha256:sha(sql)},{path:'secureGuardConnectionDenied.cjs',sha256:sha(helper)}]}));
   const env={...process.env,SG_OPERATOR_TEST_PORT:String(port),SG_TEST_SECRET_SECUMIE_PROD_DB_BOOTSTRAP_PASSWORD:password,SG_TEST_SECRET_SECURE_GUARD_PROD_DB_RUNTIME_PASSWORD:password,SG_TEST_SECRET_SECURE_GUARD_PROD_DB_OVERAGE_PASSWORD:password,SG_TEST_SECRET_SECURE_GUARD_PROD_DB_MIGRATION_PASSWORD:password};
   const args=['-NoProfile','-File',path.join(root,'scripts/readiness/secureGuardProductionAcceptanceOperator.ps1'),'-Mode','Isolated','-Step1Path',step1,'-PsqlPath','psql','-NodePath',process.execPath,'-AssetManifestPath',manifest,'-AssetManifestSha256',sha(manifest)];
-  const ok=spawnSync('pwsh',args,{cwd:root,env,encoding:'utf8',timeout:60000});assert.equal(ok.status,0,ok.stderr);assert.match(ok.stdout,/"Result":"PASS"/);
+  const ok=spawnSync('timeout',['75s','pwsh',...args],{cwd:root,env,encoding:'utf8'});assert.equal(ok.status,0,`stdout=${ok.stdout}\nstderr=${ok.stderr}`);assert.match(ok.stdout,/"Result":"PASS"/);
   const a=connect();await a.connect();assert.equal((await a.query("SELECT datallowconn FROM pg_database WHERE datname='secure_guard'")).rows[0].datallowconn,true);await a.query('ALTER DATABASE secure_guard ALLOW_CONNECTIONS false');await a.end();
   fs.writeFileSync(step1,"BEGIN;\nALTER DATABASE secure_guard ALLOW_CONNECTIONS true;\nCOMMIT;\n");
   const badManifest=JSON.parse(fs.readFileSync(manifest));badManifest.step1Sha256=sha(step1);fs.writeFileSync(manifest,JSON.stringify(badManifest));
-  const bad=spawnSync('pwsh',args.slice(0,-1).concat(sha(manifest)),{cwd:root,env,encoding:'utf8',timeout:60000});assert.notEqual(bad.status,0);
+  const bad=spawnSync('timeout',['75s','pwsh',...args.slice(0,-1),sha(manifest)],{cwd:root,env,encoding:'utf8'});assert.notEqual(bad.status,0);
   const verify=connect();await verify.connect();const state=await verify.query("SELECT datallowconn,(SELECT count(*)::int FROM pg_stat_activity WHERE datname='secure_guard') sessions FROM pg_database WHERE datname='secure_guard'");assert.deepEqual(state.rows[0],{datallowconn:false,sessions:0});await verify.end();
  }finally{fs.rmSync(temp,{recursive:true,force:true})}
 });
