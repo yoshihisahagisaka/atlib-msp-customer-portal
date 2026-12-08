@@ -31,9 +31,7 @@ $rolePassword = $null
 
 function Assert-Hash([string]$Path,[string]$Expected) {
   if (-not (Test-Path -LiteralPath $Path)) { throw "ASSET_MISSING:$Path" }
-  $bytes=[IO.File]::ReadAllBytes($Path)
-  $text=[Text.UTF8Encoding]::new($false,$true).GetString($bytes).Replace("`r`n","`n").Replace("`r","`n")
-  $actual=([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([Text.UTF8Encoding]::new($false).GetBytes($text)))).Replace('-','').ToLowerInvariant()
+  $actual=([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes($Path)))).Replace('-','').ToLowerInvariant()
   if ($actual -ne $Expected) { throw "ASSET_SHA_MISMATCH:$Path" }
 }
 
@@ -140,6 +138,7 @@ try {
   if($Mode-eq'Isolated' -and $env:SG_OPERATOR_TEST_INJECT-eq'STEP1_MARKER_MISSING'){$step1.Stderr=@($step1.Stderr|Where-Object{$_-notmatch'SG_RESUME_DATABASE_ACL_VERIFIED'})}
   Assert-SqlResult $step1 'SG_RESUME_DATABASE_ACL_VERIFIED' $true
   $readback = Invoke-Psql $database 'postgres' $adminPassword $acceptanceSql
+  if($Mode-eq'Isolated' -and $env:SG_OPERATOR_TEST_INJECT-eq'ACCEPTANCE_MARKER_MISSING'){$readback.Stderr=@($readback.Stderr|Where-Object{$_-notmatch'SG_REMAINING_READBACK_PASS'})}
   Assert-SqlResult $readback 'SG_REMAINING_READBACK_PASS' $true
 
   $roleSql = [IO.Path]::GetTempFileName()
@@ -149,6 +148,7 @@ try {
     foreach ($spec in $roles) {
       $rolePassword = Get-Secret $spec.Secret
       $auth = Invoke-Psql $database $spec.Name $rolePassword $roleSql
+      if($Mode-eq'Isolated' -and $env:SG_OPERATOR_TEST_INJECT-eq'ROLE_AUTH_MISMATCH'){$auth.Stdout=@('injected|mismatch')}
       $expected = "$($spec.Name)|secure_guard|true|$($spec.DbCreate -eq 't')|false|true|$($spec.SchemaCreate -eq 't')|false|false|true".ToLowerInvariant()
       if ($auth.TimedOut -or $auth.ExitCode -ne 0 -or $auth.Stderr.Count -or $auth.Stdout.Count -ne 1 -or $auth.Stdout[0].ToLowerInvariant() -ne $expected) { throw "ROLE_AUTH_STOP:$($spec.Name)" }
       foreach ($blocked in @('secumie_insight','secumie_general')) { Invoke-Denial $spec.Name $rolePassword $blocked $caPem }
@@ -156,7 +156,7 @@ try {
     }
   } finally { Remove-Item $roleSql -Force }
   $finalSql=[IO.Path]::GetTempFileName()
-  try{[IO.File]::WriteAllText($finalSql,"SELECT datallowconn::text||'|'||(SELECT count(*) FROM pg_stat_activity WHERE datname='secure_guard' AND pid<>pg_backend_pid())::text FROM pg_database WHERE datname='secure_guard';`n",[Text.UTF8Encoding]::new($false));$final=Invoke-Psql 'secure_guard' 'postgres' $adminPassword $finalSql;if($final.TimedOut-or$final.ExitCode-ne0-or$final.Stderr.Count-or$final.Stdout.Count-ne1-or$final.Stdout[0]-ne'true|0'){throw 'FINAL_STATE_STOP'}}finally{Remove-Item $finalSql -Force}
+  try{[IO.File]::WriteAllText($finalSql,"SELECT datallowconn::text||'|'||(SELECT count(*) FROM pg_stat_activity WHERE datname='secure_guard' AND pid<>pg_backend_pid())::text FROM pg_database WHERE datname='secure_guard';`n",[Text.UTF8Encoding]::new($false));$final=Invoke-Psql 'secure_guard' 'postgres' $adminPassword $finalSql;if($Mode-eq'Isolated' -and $env:SG_OPERATOR_TEST_INJECT-eq'FINAL_STATE_MISMATCH'){$final.Stdout=@('true|1')};if($final.TimedOut-or$final.ExitCode-ne0-or$final.Stderr.Count-or$final.Stdout.Count-ne1-or$final.Stdout[0]-ne'true|0'){throw 'FINAL_STATE_STOP'}}finally{Remove-Item $finalSql -Force}
   $failClosedArmed = $false
   $success = $true
   [pscustomobject]@{ Result='PASS'; Database=$database; DenialChecks=6; ProductionNoGo=$true } | ConvertTo-Json -Compress

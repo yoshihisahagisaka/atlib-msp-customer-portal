@@ -38,12 +38,14 @@ async function setup(){
  } finally { if(d) await d.end().catch(()=>undefined); if(a) await a.end().catch(()=>undefined); }
 }
 
-async function assertFixture(){const c=connect();try{await c.connect();const q=await c.query(`SELECT
+async function assertFixture(){const c=connect(),d=connect('secure_guard');try{await c.connect();const roles=await c.query(`SELECT rolname,rolcanlogin,rolconnlimit,rolsuper,rolcreatedb,rolcreaterole,rolinherit,rolreplication,rolbypassrls FROM pg_roles WHERE left(rolname,13)='secure_guard_' OR left(rolname,8)='secumie_' ORDER BY rolname`);const memberships=await c.query(`SELECT r.rolname role_name,u.rolname member_name FROM pg_auth_members m JOIN pg_roles r ON r.oid=m.roleid JOIN pg_roles u ON u.oid=m.member WHERE left(r.rolname,13)='secure_guard_' OR left(u.rolname,13)='secure_guard_' ORDER BY 1,2`);const databases=await c.query(`SELECT datname,datallowconn FROM pg_database WHERE datname IN ('secure_guard','secumie_insight','secumie_general') ORDER BY datname`);const q=await c.query(`SELECT
 (SELECT count(*)::int FROM pg_roles WHERE left(rolname,13)='secure_guard_') sg_roles,
 (SELECT count(*)::int FROM pg_roles WHERE left(rolname,8)='secumie_') secu_roles,
 (SELECT count(*)::int FROM pg_auth_members m JOIN pg_roles r ON r.oid=m.member OR r.oid=m.roleid WHERE left(r.rolname,13)='secure_guard_') sg_memberships,
 (SELECT sum(rolconnlimit)::int FROM pg_roles WHERE left(rolname,8)='secumie_') secu_limit,
-(SELECT count(*)::int FROM pg_stat_activity WHERE datname='secure_guard') sg_sessions`);assert.deepEqual(q.rows[0],{sg_roles:3,secu_roles:8,sg_memberships:0,secu_limit:99,sg_sessions:0});}finally{await c.end().catch(()=>undefined)}}
+(SELECT count(*)::int FROM pg_stat_activity WHERE datname='secure_guard') sg_sessions,
+current_setting('max_connections')::int max_connections,
+(SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid()) tls`);await c.query('ALTER DATABASE secure_guard ALLOW_CONNECTIONS true');await d.connect();const acl=await d.query(`SELECT (SELECT count(*)::int FROM aclexplode(COALESCE(datacl,acldefault('d',datdba))) WHERE datname='secure_guard') db_acl,(SELECT count(*)::int FROM aclexplode(COALESCE(nspacl,acldefault('n',nspowner))) WHERE nspname='public') schema_acl`);await d.end();await c.query('ALTER DATABASE secure_guard ALLOW_CONNECTIONS false');console.log(JSON.stringify({fixture:{roles:roles.rows,memberships:memberships.rows,databases:databases.rows,summary:q.rows[0],acl:acl.rows[0]}}));assert.equal(roles.rows.length,11);assert.deepEqual(memberships.rows,[]);assert.deepEqual(databases.rows,[{datname:'secure_guard',datallowconn:false},{datname:'secumie_general',datallowconn:true},{datname:'secumie_insight',datallowconn:true}]);assert.deepEqual(q.rows[0],{sg_roles:3,secu_roles:8,sg_memberships:0,secu_limit:99,sg_sessions:0,max_connections:400,tls:true});assert.deepEqual(acl.rows[0],{db_acl:8,schema_acl:8});}finally{await d.end().catch(()=>undefined);await c.end().catch(()=>undefined)}}
 
 async function cleanup(){const c=connect();try{await c.connect();for(const db of ['secure_guard','secumie_insight','secumie_general']){await c.query('SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=$1',[db]);await c.query(`DROP DATABASE IF EXISTS ${db}`)}for(const [r] of [...sg,...secu])await c.query(`DROP ROLE IF EXISTS ${r}`);await c.query('DROP ROLE IF EXISTS cloudsqlsuperuser');}finally{await c.end().catch(()=>undefined)}}
 
@@ -59,10 +61,28 @@ test('real TLS PG16 operator completes and fail-closes an actual negative path',
   fs.writeFileSync(manifest,JSON.stringify({step1Sha256:sha(step1),assets:[{path:'secureGuardProductionAcceptance.sql',sha256:sha(sql)},{path:'secureGuardConnectionDenied.cjs',sha256:sha(helper)}]}));
   const env={...process.env,SG_OPERATOR_TEST_PORT:String(port),SG_TEST_SECRET_SECUMIE_PROD_DB_BOOTSTRAP_PASSWORD:password,SG_TEST_SECRET_SECURE_GUARD_PROD_DB_RUNTIME_PASSWORD:password,SG_TEST_SECRET_SECURE_GUARD_PROD_DB_OVERAGE_PASSWORD:password,SG_TEST_SECRET_SECURE_GUARD_PROD_DB_MIGRATION_PASSWORD:password};
   const args=['-NoProfile','-File',path.join(root,'scripts/readiness/secureGuardProductionAcceptanceOperator.ps1'),'-Mode','Isolated','-Step1Path',step1,'-PsqlPath',psqlPath,'-NodePath',process.execPath,'-AssetManifestPath',manifest,'-AssetManifestSha256',sha(manifest)];
+  const changed=(source,key,value)=>{const copy=[...source],i=copy.indexOf(key);copy[i+1]=value;return copy};
+  const badAsset=path.join(temp,'bad-asset.json');fs.writeFileSync(badAsset,JSON.stringify({step1Sha256:sha(step1),assets:[{path:'missing.sql',sha256:'0'.repeat(64)}]}));
+  const badHash=path.join(temp,'bad-hash.json');fs.writeFileSync(badHash,JSON.stringify({step1Sha256:sha(step1),assets:[{path:'secureGuardProductionAcceptance.sql',sha256:'0'.repeat(64)}]}));
+  const badStep=path.join(temp,'bad-step.json');fs.writeFileSync(badStep,JSON.stringify({step1Sha256:'0'.repeat(64),assets:[]}));
+  const preflightNegatives=[
+   ['missing-psql',changed(args,'-PsqlPath',path.join(temp,'missing-psql')),env],
+   ['wrong-psql-version',changed(args,'-PsqlPath',process.execPath),env],
+   ['missing-manifest',changed(args,'-AssetManifestPath',path.join(temp,'missing.json')),env],
+   ['manifest-sha',changed(args,'-AssetManifestSha256','0'.repeat(64)),env],
+   ['missing-asset',changed(changed(args,'-AssetManifestPath',badAsset),'-AssetManifestSha256',sha(badAsset)),env],
+   ['asset-sha',changed(changed(args,'-AssetManifestPath',badHash),'-AssetManifestSha256',sha(badHash)),env],
+   ['step1-sha',changed(changed(args,'-AssetManifestPath',badStep),'-AssetManifestSha256',sha(badStep)),env],
+   ['missing-ca',args,{...env,SG_OPERATOR_TEST_CA:path.join(temp,'missing-ca')}],
+   ['missing-admin-secret',args,{...env,SG_TEST_SECRET_SECUMIE_PROD_DB_BOOTSTRAP_PASSWORD:''}],
+  ];
+  for(const [name,badArgs,badEnv] of preflightNegatives){const result=spawnSync('timeout',['20s','pwsh',...badArgs],{cwd:root,env:badEnv,encoding:'utf8'});assert.notEqual(result.status,0,name)}
   const ok=spawnSync('timeout',['75s','pwsh',...args],{cwd:root,env,encoding:'utf8'});assert.equal(ok.status,0,`stdout=${ok.stdout}\nstderr=${ok.stderr}`);assert.match(ok.stdout,/"Result":"PASS"/);
   const a=connect();await a.connect();assert.equal((await a.query("SELECT datallowconn FROM pg_database WHERE datname='secure_guard'")).rows[0].datallowconn,true);await a.query('ALTER DATABASE secure_guard ALLOW_CONNECTIONS false');await a.end();
-  env.SG_OPERATOR_TEST_INJECT='STEP1_MARKER_MISSING';
-  const bad=spawnSync('timeout',['75s','pwsh',...args],{cwd:root,env,encoding:'utf8'});assert.notEqual(bad.status,0);
-  const verify=connect();await verify.connect();const state=await verify.query("SELECT datallowconn,(SELECT count(*)::int FROM pg_stat_activity WHERE datname='secure_guard') sessions FROM pg_database WHERE datname='secure_guard'");assert.deepEqual(state.rows[0],{datallowconn:false,sessions:0});await verify.end();
+  for(const injection of ['STEP1_MARKER_MISSING','ACCEPTANCE_MARKER_MISSING','ROLE_AUTH_MISMATCH','FINAL_STATE_MISMATCH']){
+   await setup();env.SG_OPERATOR_TEST_INJECT=injection;
+   const bad=spawnSync('timeout',['75s','pwsh',...args],{cwd:root,env,encoding:'utf8'});assert.notEqual(bad.status,0,injection);
+   const verify=connect();await verify.connect();const state=await verify.query("SELECT datallowconn,(SELECT count(*)::int FROM pg_stat_activity WHERE datname='secure_guard') sessions FROM pg_database WHERE datname='secure_guard'");assert.deepEqual(state.rows[0],{datallowconn:false,sessions:0},injection);await verify.end();
+  }
  }finally{fs.rmSync(temp,{recursive:true,force:true});await cleanup()}
 });
