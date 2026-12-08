@@ -138,7 +138,7 @@ try {
   if($Mode-eq'Isolated' -and $env:SG_OPERATOR_TEST_INJECT-eq'STEP1_MARKER_MISSING'){$step1.Stderr=@($step1.Stderr|Where-Object{$_-notmatch'SG_RESUME_DATABASE_ACL_VERIFIED'})}
   Assert-SqlResult $step1 'SG_RESUME_DATABASE_ACL_VERIFIED' $true
   $readback = Invoke-Psql $database 'postgres' $adminPassword $acceptanceSql
-  if($Mode-eq'Isolated' -and $env:SG_OPERATOR_TEST_INJECT-eq'ACCEPTANCE_MARKER_MISSING'){$readback.Stderr=@($readback.Stderr|Where-Object{$_-notmatch'SG_REMAINING_READBACK_PASS'})}
+  if($Mode-eq'Isolated' -and $env:SG_OPERATOR_TEST_INJECT-eq'ACCEPTANCE_MARKER_MISSING'){$readback.Stdout=@($readback.Stdout|Where-Object{$_-ne'SG_REMAINING_READBACK_PASS'})}
   Assert-SqlResult $readback 'SG_REMAINING_READBACK_PASS' $true
 
   $roleSql = [IO.Path]::GetTempFileName()
