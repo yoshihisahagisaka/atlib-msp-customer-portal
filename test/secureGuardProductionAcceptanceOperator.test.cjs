@@ -6,6 +6,7 @@ const root = path.join(__dirname, '..');
 const operator = fs.readFileSync(path.join(root, 'scripts/readiness/secureGuardProductionAcceptanceOperator.ps1'), 'utf8');
 const sql = fs.readFileSync(path.join(root, 'scripts/readiness/secureGuardProductionAcceptance.sql'), 'utf8');
 const helper = fs.readFileSync(path.join(root, 'scripts/readiness/secureGuardConnectionDenied.cjs'), 'utf8');
+const launcher = fs.readFileSync(path.join(root, 'scripts/readiness/secureGuardProductionAcceptanceLauncher.ps1'), 'utf8');
 
 test('Production operator contains no fixture or acceptance placeholder', () => {
   assert.doesNotMatch(operator, /Fixture|approved read-only acceptance|synthetic/i);
@@ -13,6 +14,11 @@ test('Production operator contains no fixture or acceptance placeholder', () => 
   assert.match(operator, /secureGuardConnectionDenied\.cjs/);
   assert.match(operator, /AssetManifestSha256/);
   assert.match(operator, /Set-FailClosed/);
+});
+test('Production launcher fixes the reviewed GCP, IAP, TLS and cleanup path', () => {
+  for(const term of ['msp-zabbix','asia-northeast1','secumie-sg-shared-prod-db','msp-frontend-server','--tunnel-through-iap','--strict-host-key-checking=yes','putty','PGPASSWORD','CLEANUP_STOP']) assert.match(launcher,new RegExp(term));
+  assert.match(launcher,/pointInTimeRecoveryEnabled/);assert.match(launcher,/status-ne'SUCCESSFUL'/);assert.match(launcher,/Get-NetTCPConnection/);
+  assert.doesNotMatch(launcher,/--sslmode=disable|StrictHostKeyChecking=no/);
 });
 test('read-only acceptance is substantive and fail-closed', () => {
   assert.match(sql, /^BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;/);

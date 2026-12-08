@@ -35,6 +35,8 @@ on:
       - 'deploy/secure-guard-db-bootstrap-prod-once.yaml.template'
       - 'scripts/readiness/verifySecureGuardMigrationManifest.cjs'
       - 'scripts/readiness/secureGuardProductionAcceptanceOperator.ps1'
+      - 'scripts/readiness/secureGuardProductionAcceptanceLauncher.ps1'
+      - 'scripts/readiness/secureGuardProductionAcceptanceAssets.json'
       - 'scripts/readiness/secureGuardProductionAcceptance.sql'
       - 'scripts/readiness/secureGuardProductionStep1.sql'
       - 'scripts/readiness/secureGuardConnectionDenied.cjs'

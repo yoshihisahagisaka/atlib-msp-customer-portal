@@ -2,6 +2,7 @@ param(
   [Parameter(Mandatory=$true)][string]$Step1Path,
   [string]$PsqlPath,
   [string]$NodePath = 'node.exe',
+  [string]$CaPath,
   [string]$AssetManifestPath,
   [Parameter(Mandatory=$true)][string]$AssetManifestSha256,
   [ValidateSet('Production','Isolated')][string]$Mode = 'Production'
@@ -121,7 +122,7 @@ try {
   foreach($asset in $manifest.assets){Assert-Hash (Join-Path $PSScriptRoot $asset.path) $asset.sha256}
   Assert-Hash $Step1Path $manifest.step1Sha256
   if($Mode-eq'Production' -and $manifest.step1Sha256-ne$productionStep1Sha){throw 'PRODUCTION_STEP1_SHA_STOP'}
-  $CaPath=if($Mode-eq'Production'){$manifest.productionCaPath}else{$env:SG_OPERATOR_TEST_CA}
+  if(-not $CaPath){$CaPath=if($Mode-eq'Isolated'){$env:SG_OPERATOR_TEST_CA}else{$null}}
   if(-not(Test-Path $CaPath)){throw 'CA_NOT_FOUND'}
   $env:PGSSLMODE='verify-ca'; $env:PGSSLROOTCERT=$CaPath; $env:PGCONNECT_TIMEOUT='8'
   $adminPassword = Get-Secret $adminSecret
