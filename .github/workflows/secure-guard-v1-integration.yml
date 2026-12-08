@@ -117,6 +117,18 @@ jobs:
           echo "APP_LOCKFILE=VERIFIED"
       - name: Install locked dependencies
         run: npm ci
+      - name: Enable TLS and Production capacity in isolated PostgreSQL 16
+        shell: bash
+        run: |
+          set -euo pipefail
+          openssl req -new -x509 -nodes -days 2 -subj '/CN=localhost' -keyout /tmp/sg-server.key -out /tmp/sg-server.crt
+          docker cp /tmp/sg-server.key "${{ job.services.postgres.id }}:/tmp/sg-server.key"
+          docker cp /tmp/sg-server.crt "${{ job.services.postgres.id }}:/tmp/sg-server.crt"
+          docker exec -u root "${{ job.services.postgres.id }}" sh -c 'chown postgres:postgres /tmp/sg-server.key /tmp/sg-server.crt && chmod 600 /tmp/sg-server.key'
+          docker exec "${{ job.services.postgres.id }}" psql -U postgres -c "ALTER SYSTEM SET ssl='on'" -c "ALTER SYSTEM SET ssl_cert_file='/tmp/sg-server.crt'" -c "ALTER SYSTEM SET ssl_key_file='/tmp/sg-server.key'" -c "ALTER SYSTEM SET max_connections='400'"
+          docker restart "${{ job.services.postgres.id }}"
+          for i in {1..30}; do pg_isready -h 127.0.0.1 -p 55432 -U postgres && break; sleep 1; done
+          cp /tmp/sg-server.crt /tmp/sg-operator-ca.crt
       - name: Verify checkout unchanged by locked install
         shell: bash
         run: |
@@ -187,6 +199,14 @@ jobs:
           SECURE_GUARD_PROD_OPERATOR_E2E_ENABLED: 'true'
           SECURE_GUARD_DB_E2E_HOST: '127.0.0.1'
           SECURE_GUARD_DB_E2E_PORT: '55432'
+      - name: Isolated TLS PG16 Production operator full-path acceptance
+        shell: pwsh
+        run: npm run test:secure-guard-prod-operator-full-e2e
+        env:
+          CI: 'true'
+          SECURE_GUARD_PROD_OPERATOR_FULL_E2E_ENABLED: 'true'
+          SECURE_GUARD_DB_E2E_PORT: '55432'
+          SG_OPERATOR_TEST_CA: /tmp/sg-operator-ca.crt
       - name: Dedicated migration image startup and replay acceptance
         run: npm run test:secure-guard-migration-image-e2e
         env:

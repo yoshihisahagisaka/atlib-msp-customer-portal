@@ -2,9 +2,9 @@ param(
   [Parameter(Mandatory=$true)][string]$Step1Path,
   [string]$PsqlPath,
   [string]$NodePath = 'node.exe',
-  [string]$HostName = '127.0.0.1',
-  [int]$Port = 65432,
-  [string]$CaPath
+  [string]$AssetManifestPath,
+  [Parameter(Mandatory=$true)][string]$AssetManifestSha256,
+  [ValidateSet('Production','Isolated')][string]$Mode = 'Production'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -14,7 +14,8 @@ $project = 'msp-zabbix'
 $instance = 'secumie-sg-shared-prod-db'
 $database = 'secure_guard'
 $adminSecret = 'secumie-prod-db-bootstrap-password'
-$step1Sha = '94f6f0c101285b5565a4d29eb833c8f59bf32f1b41d9c8e4f2569321ea65e167'
+$HostName = '127.0.0.1'
+$Port = if ($Mode -eq 'Production') { 65432 } else { [int]$env:SG_OPERATOR_TEST_PORT }
 $acceptanceSql = Join-Path $PSScriptRoot 'secureGuardProductionAcceptance.sql'
 $denyHelper = Join-Path $PSScriptRoot 'secureGuardConnectionDenied.cjs'
 $roles = @(
@@ -23,7 +24,7 @@ $roles = @(
   [pscustomobject]@{ Name='secure_guard_migration_prod'; Secret='secure-guard-prod-db-migration-password'; DbCreate='t'; SchemaCreate='t' }
 )
 $success = $false
-$dbEnabled = $false
+$failClosedArmed = $false
 $adminPassword = $null
 $rolePassword = $null
 
@@ -34,26 +35,55 @@ function Assert-Hash([string]$Path,[string]$Expected) {
 }
 
 function Get-Secret([string]$Name) {
+  if ($Mode -eq 'Isolated') {
+    $key = 'SG_TEST_SECRET_' + $Name.Replace('-','_').ToUpperInvariant()
+    $value = [Environment]::GetEnvironmentVariable($key,'Process')
+    if (-not $value) { throw "SECRET_ACCESS_STOP:$Name" }
+    return $value
+  }
   $value = & gcloud.cmd secrets versions access 1 --secret=$Name --project=$project
   if ($LASTEXITCODE -ne 0 -or -not $value) { throw "SECRET_ACCESS_STOP:$Name" }
   return [string]$value
 }
 
-function Invoke-Psql([string]$Db,[string]$User,[string]$Password,[string]$SqlPath) {
+function Invoke-Native([string]$File,[string[]]$Arguments,[int]$TimeoutMs=30000,[hashtable]$Environment=@{}) {
+  $stdout=[IO.Path]::GetTempFileName(); $stderr=[IO.Path]::GetTempFileName()
+  $saved=@{}
+  try {
+    foreach($key in $Environment.Keys){$saved[$key]=[Environment]::GetEnvironmentVariable($key,'Process');[Environment]::SetEnvironmentVariable($key,[string]$Environment[$key],'Process')}
+    $psi=[Diagnostics.ProcessStartInfo]::new();$psi.FileName=$File;$psi.UseShellExecute=$false;$psi.CreateNoWindow=$true
+    $psi.RedirectStandardOutput=$true;$psi.RedirectStandardError=$true
+    $psi.Arguments=($Arguments|ForEach-Object{if($_ -match '[\s"]'){ '"'+$_.Replace('"','\"')+'"' }else{$_}})-join' '
+    $process=[Diagnostics.Process]::new();$process.StartInfo=$psi
+    if(-not $process.Start()){throw 'NATIVE_START_STOP'}
+    $outTask=$process.StandardOutput.ReadToEndAsync();$errTask=$process.StandardError.ReadToEndAsync()
+    $timedOut=-not $process.WaitForExit($TimeoutMs)
+    if($timedOut){$process.Kill();$process.WaitForExit()}
+    $out=@(($outTask.Result -split "`r?`n")|Where-Object{$_ -ne ''});$err=@(($errTask.Result -split "`r?`n")|Where-Object{$_ -ne ''})
+    [pscustomobject]@{ExitCode=if($timedOut){-999}else{$process.ExitCode};TimedOut=$timedOut;Stdout=$out;Stderr=$err}
+  } finally {
+    foreach($key in $Environment.Keys){[Environment]::SetEnvironmentVariable($key,$saved[$key],'Process')}
+    Remove-Item $stdout,$stderr -Force -ErrorAction SilentlyContinue
+  }
+}
+
+function Invoke-Psql([string]$Db,[string]$User,[string]$Password,[string]$SqlPath,[int]$TimeoutMs=30000) {
   $old = $env:PGPASSWORD
   try {
-    $env:PGPASSWORD = $Password
-    $output = @(& $PsqlPath -X -w -A -t -h $HostName -p $Port -U $User -d $Db -v ON_ERROR_STOP=1 -P pager=off -f $SqlPath 2>&1)
-    return [pscustomobject]@{ ExitCode=$LASTEXITCODE; Lines=$output }
+    return Invoke-Native $PsqlPath @('-X','-w','-A','-t','-h',$HostName,'-p',[string]$Port,'-U',$User,'-d',$Db,'-v','ON_ERROR_STOP=1','-P','pager=off','-f',$SqlPath) $TimeoutMs @{PGPASSWORD=$Password}
   } finally { $env:PGPASSWORD = $old }
 }
 
 function Assert-SqlResult([object]$Result,[string]$Marker,[bool]$RequireCommit) {
-  if ($Result.ExitCode -ne 0) { throw "SQL_EXIT_STOP:$Marker" }
-  $text = $Result.Lines -join "`n"
-  if ($text -match '(?m)^(ERROR|FATAL|WARNING):' -or $text -match '(?m)^ROLLBACK$') { throw "SQL_OUTPUT_STOP:$Marker" }
-  if ($RequireCommit -and @($Result.Lines | Where-Object { $_ -eq 'COMMIT' }).Count -ne 1) { throw "SQL_COMMIT_STOP:$Marker" }
-  if ($Marker -and @($Result.Lines | Where-Object { $_ -match [regex]::Escape($Marker) }).Count -ne 1) { throw "SQL_MARKER_STOP:$Marker" }
+  if ($Result.TimedOut -or $Result.ExitCode -ne 0) { throw "SQL_EXIT_STOP:$Marker" }
+  if (@($Result.Stdout|Where-Object{$_ -eq 'ROLLBACK'}).Count -or @($Result.Stderr|Where-Object{$_ -match '(?:^|:\s+)(?:ERROR|FATAL|WARNING):'}).Count) { throw "SQL_OUTPUT_STOP:$Marker" }
+  if ($RequireCommit -and @($Result.Stdout | Where-Object { $_ -eq 'COMMIT' }).Count -ne 1) { throw "SQL_COMMIT_STOP:$Marker" }
+  if ($Marker) {
+    $markerLines=@($Result.Stdout|Where-Object{$_ -eq $Marker})+@($Result.Stderr|Where-Object{$_ -match ('NOTICE:\s{2}'+[regex]::Escape($Marker)+'$')})
+    if($markerLines.Count -ne 1){throw "SQL_MARKER_STOP:$Marker"}
+    $unexpected=@($Result.Stderr|Where-Object{$_ -notmatch ('NOTICE:\s{2}'+[regex]::Escape($Marker)+'$')})
+    if($unexpected.Count){throw "SQL_STDERR_STOP:$Marker"}
+  } elseif($Result.Stderr.Count){throw 'SQL_STDERR_STOP'}
 }
 
 function Invoke-Denial([string]$Role,[string]$Password,[string]$BlockedDb,[string]$CaPem) {
@@ -63,10 +93,10 @@ function Invoke-Denial([string]$Role,[string]$Password,[string]$BlockedDb,[strin
   try {
     $env:SG_DENY_HOST=$HostName; $env:SG_DENY_PORT=[string]$Port; $env:SG_DENY_DATABASE=$BlockedDb
     $env:SG_DENY_USER=$Role; $env:SG_DENY_PASSWORD=$Password; $env:SG_DENY_CA_PEM=$CaPem
-    $result = @(& $NodePath $denyHelper 2>&1)
-    if ($LASTEXITCODE -ne 0) { throw "DENIAL_STOP:${Role}:${BlockedDb}:$($result -join ' ')" }
-    $json = $result[-1] | ConvertFrom-Json
-    if ($json.result -ne 'DENIED' -or $json.code -ne '42501' -or $json.severity -ne 'FATAL') { throw "DENIAL_RESULT_STOP:${Role}:${BlockedDb}" }
+    $result=Invoke-Native $NodePath @($denyHelper) 15000 @{}
+    if($result.TimedOut -or $result.ExitCode -ne 0 -or $result.Stderr.Count -or $result.Stdout.Count -ne 1){throw "DENIAL_STOP:${Role}:${BlockedDb}"}
+    $json = $result.Stdout[0] | ConvertFrom-Json
+    if ($json.result -ne 'DENIED' -or $json.code -ne '42501' -or $json.severity -ne 'FATAL' -or $json.database-ne$BlockedDb -or $json.user-ne$Role) { throw "DENIAL_RESULT_STOP:${Role}:${BlockedDb}" }
   } finally {
     foreach ($name in $names) { [Environment]::SetEnvironmentVariable($name,$saved[$name],'Process') }
   }
@@ -78,16 +108,19 @@ function Set-FailClosed {
   try {
     [IO.File]::WriteAllText($sql,"ALTER DATABASE secure_guard ALLOW_CONNECTIONS false;`nSELECT datallowconn::text || '|' || (SELECT count(*) FROM pg_stat_activity WHERE datname='secure_guard')::text FROM pg_database WHERE datname='secure_guard';`n",[Text.UTF8Encoding]::new($false))
     $result = Invoke-Psql 'postgres' 'postgres' $adminPassword $sql
-    if ($result.ExitCode -ne 0 -or ($result.Lines -notcontains 'f|0')) { throw 'FAIL_CLOSED_VERIFY_STOP' }
-  } finally { Remove-Item -LiteralPath $sql -Force -ErrorAction SilentlyContinue }
+    if ($result.TimedOut -or $result.ExitCode -ne 0 -or $result.Stderr.Count -or $result.Stdout.Count-ne2 -or $result.Stdout[0]-ne'ALTER DATABASE' -or $result.Stdout[1]-ne'false|0') { throw 'FAIL_CLOSED_VERIFY_STOP' }
+  } finally { Remove-Item -LiteralPath $sql -Force }
 }
 
 try {
   if (-not $PsqlPath -or -not (Test-Path -LiteralPath $PsqlPath)) { throw 'PSQL16_NOT_FOUND' }
-  if (-not $CaPath -or -not (Test-Path -LiteralPath $CaPath)) { throw 'CA_NOT_FOUND' }
   if ((& $PsqlPath --version) -notmatch 'psql \(PostgreSQL\) 16\.') { throw 'PSQL16_REQUIRED' }
-  Assert-Hash $Step1Path $step1Sha
-  if (-not (Test-Path $acceptanceSql) -or -not (Test-Path $denyHelper)) { throw 'OPERATOR_ASSET_MISSING' }
+  Assert-Hash $AssetManifestPath $AssetManifestSha256
+  $manifest=Get-Content -LiteralPath $AssetManifestPath -Raw|ConvertFrom-Json
+  foreach($asset in $manifest.assets){Assert-Hash (Join-Path $PSScriptRoot $asset.path) $asset.sha256}
+  Assert-Hash $Step1Path $manifest.step1Sha256
+  $CaPath=if($Mode-eq'Production'){$manifest.productionCaPath}else{$env:SG_OPERATOR_TEST_CA}
+  if(-not(Test-Path $CaPath)){throw 'CA_NOT_FOUND'}
   $env:PGSSLMODE='verify-ca'; $env:PGSSLROOTCERT=$CaPath; $env:PGCONNECT_TIMEOUT='8'
   $adminPassword = Get-Secret $adminSecret
 
@@ -95,12 +128,12 @@ try {
   try {
     [IO.File]::WriteAllText($preflight,"SELECT current_user||'|'||current_database()||'|'||(current_setting('server_version_num')::int/10000)::text||'|'||datallowconn::text||'|'||(SELECT count(*) FROM pg_stat_activity WHERE datname='secure_guard')::text FROM pg_database WHERE datname='secure_guard';`n",[Text.UTF8Encoding]::new($false))
     $pre = Invoke-Psql 'postgres' 'postgres' $adminPassword $preflight
-    if ($pre.ExitCode -ne 0 -or $pre.Lines.Count -ne 1 -or $pre.Lines[0] -ne 'postgres|postgres|16|f|0') { throw 'PREFLIGHT_STOP' }
-  } finally { Remove-Item $preflight -Force -ErrorAction SilentlyContinue }
+    if ($pre.TimedOut -or $pre.ExitCode -ne 0 -or $pre.Stderr.Count -or $pre.Stdout.Count -ne 1 -or $pre.Stdout[0] -ne 'postgres|postgres|16|false|0') { throw 'PREFLIGHT_STOP' }
+  } finally { Remove-Item $preflight -Force }
 
+  $failClosedArmed = $true
   $step1 = Invoke-Psql 'postgres' 'postgres' $adminPassword $Step1Path
   Assert-SqlResult $step1 'SG_RESUME_DATABASE_ACL_VERIFIED' $true
-  $dbEnabled = $true
   $readback = Invoke-Psql $database 'postgres' $adminPassword $acceptanceSql
   Assert-SqlResult $readback 'SG_REMAINING_READBACK_PASS' $true
 
@@ -112,15 +145,18 @@ try {
       $rolePassword = Get-Secret $spec.Secret
       $auth = Invoke-Psql $database $spec.Name $rolePassword $roleSql
       $expected = "$($spec.Name)|secure_guard|true|$($spec.DbCreate -eq 't')|false|true|$($spec.SchemaCreate -eq 't')|false|false|true".ToLowerInvariant()
-      if ($auth.ExitCode -ne 0 -or $auth.Lines.Count -ne 1 -or $auth.Lines[0].ToLowerInvariant() -ne $expected) { throw "ROLE_AUTH_STOP:$($spec.Name)" }
+      if ($auth.TimedOut -or $auth.ExitCode -ne 0 -or $auth.Stderr.Count -or $auth.Stdout.Count -ne 1 -or $auth.Stdout[0].ToLowerInvariant() -ne $expected) { throw "ROLE_AUTH_STOP:$($spec.Name)" }
       foreach ($blocked in @('secumie_insight','secumie_general')) { Invoke-Denial $spec.Name $rolePassword $blocked $caPem }
       $rolePassword = $null
     }
-  } finally { Remove-Item $roleSql -Force -ErrorAction SilentlyContinue }
+  } finally { Remove-Item $roleSql -Force }
+  $finalSql=[IO.Path]::GetTempFileName()
+  try{[IO.File]::WriteAllText($finalSql,"SELECT datallowconn::text||'|'||(SELECT count(*) FROM pg_stat_activity WHERE datname='secure_guard' AND pid<>pg_backend_pid())::text FROM pg_database WHERE datname='secure_guard';`n",[Text.UTF8Encoding]::new($false));$final=Invoke-Psql 'secure_guard' 'postgres' $adminPassword $finalSql;if($final.TimedOut-or$final.ExitCode-ne0-or$final.Stderr.Count-or$final.Stdout.Count-ne1-or$final.Stdout[0]-ne'true|0'){throw 'FINAL_STATE_STOP'}}finally{Remove-Item $finalSql -Force}
+  $failClosedArmed = $false
   $success = $true
   [pscustomobject]@{ Result='PASS'; Database=$database; DenialChecks=6; ProductionNoGo=$true } | ConvertTo-Json -Compress
 } catch {
-  if ($dbEnabled) { Set-FailClosed }
+  if ($failClosedArmed) { Set-FailClosed }
   throw
 } finally {
   Remove-Item Env:PGPASSWORD,Env:PGSSLMODE,Env:PGSSLROOTCERT,Env:PGCONNECT_TIMEOUT -ErrorAction SilentlyContinue

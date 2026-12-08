@@ -11,7 +11,7 @@ test('Production operator contains no fixture or acceptance placeholder', () => 
   assert.doesNotMatch(operator, /Fixture|approved read-only acceptance|synthetic/i);
   assert.match(operator, /secureGuardProductionAcceptance\.sql/);
   assert.match(operator, /secureGuardConnectionDenied\.cjs/);
-  assert.match(operator, /94f6f0c101285b5565a4d29eb833c8f59bf32f1b41d9c8e4f2569321ea65e167/);
+  assert.match(operator, /AssetManifestSha256/);
   assert.match(operator, /Set-FailClosed/);
 });
 test('read-only acceptance is substantive and fail-closed', () => {
