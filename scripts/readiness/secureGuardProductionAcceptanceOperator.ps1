@@ -14,6 +14,7 @@ $project = 'msp-zabbix'
 $instance = 'secumie-sg-shared-prod-db'
 $database = 'secure_guard'
 $adminSecret = 'secumie-prod-db-bootstrap-password'
+$productionStep1Sha = '94f6f0c101285b5565a4d29eb833c8f59bf32f1b41d9c8e4f2569321ea65e167'
 $HostName = '127.0.0.1'
 $Port = if ($Mode -eq 'Production') { 65432 } else { [int]$env:SG_OPERATOR_TEST_PORT }
 $acceptanceSql = Join-Path $PSScriptRoot 'secureGuardProductionAcceptance.sql'
@@ -30,7 +31,9 @@ $rolePassword = $null
 
 function Assert-Hash([string]$Path,[string]$Expected) {
   if (-not (Test-Path -LiteralPath $Path)) { throw "ASSET_MISSING:$Path" }
-  $actual = (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+  $bytes=[IO.File]::ReadAllBytes($Path)
+  $text=[Text.UTF8Encoding]::new($false,$true).GetString($bytes).Replace("`r`n","`n").Replace("`r","`n")
+  $actual=([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([Text.UTF8Encoding]::new($false).GetBytes($text)))).Replace('-','').ToLowerInvariant()
   if ($actual -ne $Expected) { throw "ASSET_SHA_MISMATCH:$Path" }
 }
 
@@ -119,6 +122,7 @@ try {
   $manifest=Get-Content -LiteralPath $AssetManifestPath -Raw|ConvertFrom-Json
   foreach($asset in $manifest.assets){Assert-Hash (Join-Path $PSScriptRoot $asset.path) $asset.sha256}
   Assert-Hash $Step1Path $manifest.step1Sha256
+  if($Mode-eq'Production' -and $manifest.step1Sha256-ne$productionStep1Sha){throw 'PRODUCTION_STEP1_SHA_STOP'}
   $CaPath=if($Mode-eq'Production'){$manifest.productionCaPath}else{$env:SG_OPERATOR_TEST_CA}
   if(-not(Test-Path $CaPath)){throw 'CA_NOT_FOUND'}
   $env:PGSSLMODE='verify-ca'; $env:PGSSLROOTCERT=$CaPath; $env:PGCONNECT_TIMEOUT='8'
@@ -133,6 +137,7 @@ try {
 
   $failClosedArmed = $true
   $step1 = Invoke-Psql 'postgres' 'postgres' $adminPassword $Step1Path
+  if($Mode-eq'Isolated' -and $env:SG_OPERATOR_TEST_INJECT-eq'STEP1_MARKER_MISSING'){$step1.Stderr=@($step1.Stderr|Where-Object{$_-notmatch'SG_RESUME_DATABASE_ACL_VERIFIED'})}
   Assert-SqlResult $step1 'SG_RESUME_DATABASE_ACL_VERIFIED' $true
   $readback = Invoke-Psql $database 'postgres' $adminPassword $acceptanceSql
   Assert-SqlResult $readback 'SG_REMAINING_READBACK_PASS' $true

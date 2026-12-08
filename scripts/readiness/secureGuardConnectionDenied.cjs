@@ -29,11 +29,14 @@ async function main() {
   });
   let closed = false;
   const close = async () => {
-    await Promise.race([
-      client.end(),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('CONNECTION_CLOSE_TIMEOUT')), 5_000)),
-    ]);
-    closed = true;
+    let timer;
+    try {
+      await Promise.race([
+        client.end(),
+        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('CONNECTION_CLOSE_TIMEOUT')), 5_000); }),
+      ]);
+      closed = true;
+    } finally { if (timer) clearTimeout(timer); }
   };
   try {
     await client.connect();

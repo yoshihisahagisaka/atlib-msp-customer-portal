@@ -36,6 +36,7 @@ on:
       - 'scripts/readiness/verifySecureGuardMigrationManifest.cjs'
       - 'scripts/readiness/secureGuardProductionAcceptanceOperator.ps1'
       - 'scripts/readiness/secureGuardProductionAcceptance.sql'
+      - 'scripts/readiness/secureGuardProductionStep1.sql'
       - 'scripts/readiness/secureGuardConnectionDenied.cjs'
       - 'package.json'
       - 'package-lock.json'
