@@ -38,8 +38,17 @@ async function setup(){
  } finally { if(d) await d.end().catch(()=>undefined); if(a) await a.end().catch(()=>undefined); }
 }
 
+async function assertFixture(){const c=connect();try{await c.connect();const q=await c.query(`SELECT
+(SELECT count(*)::int FROM pg_roles WHERE left(rolname,13)='secure_guard_') sg_roles,
+(SELECT count(*)::int FROM pg_roles WHERE left(rolname,8)='secumie_') secu_roles,
+(SELECT count(*)::int FROM pg_auth_members m JOIN pg_roles r ON r.oid=m.member OR r.oid=m.roleid WHERE left(r.rolname,13)='secure_guard_') sg_memberships,
+(SELECT sum(rolconnlimit)::int FROM pg_roles WHERE left(rolname,8)='secumie_') secu_limit,
+(SELECT count(*)::int FROM pg_stat_activity WHERE datname='secure_guard') sg_sessions`);assert.deepEqual(q.rows[0],{sg_roles:3,secu_roles:8,sg_memberships:0,secu_limit:99,sg_sessions:0});}finally{await c.end().catch(()=>undefined)}}
+
+async function cleanup(){const c=connect();try{await c.connect();for(const db of ['secure_guard','secumie_insight','secumie_general']){await c.query('SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=$1',[db]);await c.query(`DROP DATABASE IF EXISTS ${db}`)}for(const [r] of [...sg,...secu])await c.query(`DROP ROLE IF EXISTS ${r}`);await c.query('DROP ROLE IF EXISTS cloudsqlsuperuser');}finally{await c.end().catch(()=>undefined)}}
+
 test('real TLS PG16 operator completes and fail-closes an actual negative path',{timeout:90000},async()=>{
- assert.equal(process.env.SECURE_GUARD_PROD_OPERATOR_FULL_E2E_ENABLED,'true');await setup();
+ assert.equal(process.env.SECURE_GUARD_PROD_OPERATOR_FULL_E2E_ENABLED,'true');await setup();await assertFixture();
  const psqlPath=process.env.SG_OPERATOR_TEST_PSQL||spawnSync('which',['psql'],{encoding:'utf8'}).stdout.trim();
  assert.ok(path.isAbsolute(psqlPath),`psql absolute path was not resolved: ${psqlPath}`);
  const temp=fs.mkdtempSync(path.join(os.tmpdir(),'sg-operator-e2e-'));
@@ -55,5 +64,5 @@ test('real TLS PG16 operator completes and fail-closes an actual negative path',
   env.SG_OPERATOR_TEST_INJECT='STEP1_MARKER_MISSING';
   const bad=spawnSync('timeout',['75s','pwsh',...args],{cwd:root,env,encoding:'utf8'});assert.notEqual(bad.status,0);
   const verify=connect();await verify.connect();const state=await verify.query("SELECT datallowconn,(SELECT count(*)::int FROM pg_stat_activity WHERE datname='secure_guard') sessions FROM pg_database WHERE datname='secure_guard'");assert.deepEqual(state.rows[0],{datallowconn:false,sessions:0});await verify.end();
- }finally{fs.rmSync(temp,{recursive:true,force:true})}
+ }finally{fs.rmSync(temp,{recursive:true,force:true});await cleanup()}
 });
