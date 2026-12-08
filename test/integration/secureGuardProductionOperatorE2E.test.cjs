@@ -40,6 +40,8 @@ async function setup(){
 
 test('real TLS PG16 operator completes and fail-closes an actual negative path',{timeout:90000},async()=>{
  assert.equal(process.env.SECURE_GUARD_PROD_OPERATOR_FULL_E2E_ENABLED,'true');await setup();
+ const psqlPath=spawnSync('which',['psql'],{encoding:'utf8'}).stdout.trim();
+ assert.ok(path.isAbsolute(psqlPath),`psql absolute path was not resolved: ${psqlPath}`);
  const temp=fs.mkdtempSync(path.join(os.tmpdir(),'sg-operator-e2e-'));
  try{
   const step1=path.join(root,'scripts/readiness/secureGuardProductionStep1.sql');
@@ -47,7 +49,7 @@ test('real TLS PG16 operator completes and fail-closes an actual negative path',
   const helper=path.join(root,'scripts/readiness/secureGuardConnectionDenied.cjs'),sql=path.join(root,'scripts/readiness/secureGuardProductionAcceptance.sql');
   fs.writeFileSync(manifest,JSON.stringify({step1Sha256:sha(step1),assets:[{path:'secureGuardProductionAcceptance.sql',sha256:sha(sql)},{path:'secureGuardConnectionDenied.cjs',sha256:sha(helper)}]}));
   const env={...process.env,SG_OPERATOR_TEST_PORT:String(port),SG_TEST_SECRET_SECUMIE_PROD_DB_BOOTSTRAP_PASSWORD:password,SG_TEST_SECRET_SECURE_GUARD_PROD_DB_RUNTIME_PASSWORD:password,SG_TEST_SECRET_SECURE_GUARD_PROD_DB_OVERAGE_PASSWORD:password,SG_TEST_SECRET_SECURE_GUARD_PROD_DB_MIGRATION_PASSWORD:password};
-  const args=['-NoProfile','-File',path.join(root,'scripts/readiness/secureGuardProductionAcceptanceOperator.ps1'),'-Mode','Isolated','-Step1Path',step1,'-PsqlPath','psql','-NodePath',process.execPath,'-AssetManifestPath',manifest,'-AssetManifestSha256',sha(manifest)];
+  const args=['-NoProfile','-File',path.join(root,'scripts/readiness/secureGuardProductionAcceptanceOperator.ps1'),'-Mode','Isolated','-Step1Path',step1,'-PsqlPath',psqlPath,'-NodePath',process.execPath,'-AssetManifestPath',manifest,'-AssetManifestSha256',sha(manifest)];
   const ok=spawnSync('timeout',['75s','pwsh',...args],{cwd:root,env,encoding:'utf8'});assert.equal(ok.status,0,`stdout=${ok.stdout}\nstderr=${ok.stderr}`);assert.match(ok.stdout,/"Result":"PASS"/);
   const a=connect();await a.connect();assert.equal((await a.query("SELECT datallowconn FROM pg_database WHERE datname='secure_guard'")).rows[0].datallowconn,true);await a.query('ALTER DATABASE secure_guard ALLOW_CONNECTIONS false');await a.end();
   env.SG_OPERATOR_TEST_INJECT='STEP1_MARKER_MISSING';
