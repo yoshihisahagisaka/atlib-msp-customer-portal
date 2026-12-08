@@ -25,6 +25,6 @@ test('denial helper accepts only structured PostgreSQL 42501 FATAL', () => {
   assert.doesNotMatch(helper, /\.query\(/);
 });
 test('operator has 13 negative and fail-closed classifications', () => {
-  const required=['ASSET_SHA_MISMATCH','PSQL16_REQUIRED','CA_NOT_FOUND','PREFLIGHT_STOP','SQL_EXIT_STOP','SQL_OUTPUT_STOP','SQL_COMMIT_STOP','SQL_MARKER_STOP','ROLE_AUTH_STOP','DENIAL_STOP','DENIAL_RESULT_STOP','FAIL_CLOSED_VERIFY_STOP','SECURE_GUARD_PRODUCTION_ACCEPTANCE_STOP'];
+  const required=['ASSET_SHA_MISMATCH','PRODUCTION_STEP1_SHA_STOP','PSQL16_REQUIRED','CA_NOT_FOUND','PREFLIGHT_STOP','SQL_EXIT_STOP','SQL_OUTPUT_STOP','SQL_COMMIT_STOP','SQL_MARKER_STOP','ROLE_AUTH_STOP','DENIAL_STOP','DENIAL_RESULT_STOP','FAIL_CLOSED_VERIFY_STOP'];
   for(const marker of required) assert.match(operator,new RegExp(marker));
 });
