@@ -239,3 +239,34 @@ independent `false|0`. Raw-byte SHA-256 values are:
 Fixed Step 1, database design, Application and Migration are unchanged. No
 Production or GCP operation was performed. Production remains **NO-GO**; the
 Proxy and Migration Security Gates and Draft state remain unchanged.
+
+## 2026-12-10 arm handoff limited correction
+
+The operator now retains the atomic `ARMED` marker after its final database
+readback and while returning its result. The launcher alone consumes the
+marker after it has validated the exact operator result and completed the
+post-GCP gate. A lost result therefore remains visibly armed and enters the
+existing proven safe-return path. An unproved result preserves the non-secret
+marker as evidence and cannot be classified as pre-arm.
+
+The operator's own bounded native wrapper now treats an unsuccessful process
+tree termination as `NATIVE_TREE_KILL_UNPROVEN_STOP`. Its armed catch path
+does not run recovery DDL and propagates the fixed
+`ARMED_PROCESS_STOP_UNPROVEN_STOP` classification to the launcher. The
+launcher preserves that classification instead of converting it to an
+ordinary operator failure.
+
+Changed-boundary Windows PowerShell 5.1 evidence covers normal arm handoff,
+result loss followed by proven safe return, outer tree-stop uncertainty, and
+inner operator tree-stop uncertainty with no recovery DDL. The isolated TLS
+PostgreSQL 16 test additionally requires the inner unproved marker to remain
+and the target database state to remain unchanged. Raw-byte SHA-256 values:
+
+- launcher: `ace0c6400c7f1dc6d5cbfbd9634fdb8ee9b9ec48646df7aa0c7010d004f6dde2`
+- operator: `3070d8ceda8d33c6363a2233a430434566a2a1685fda3f3869d26706046cec73`
+- operator fixture: `5f1ac47c01f25b493cabbd9ade4fd152c62b80bcb39ab6f2a605c7130b8e2f6c`
+- Windows Launcher E2E: `6275efd7288d216ce42779675e446664b6693942c71fe2ddfb3234d5aa05606f`
+
+No Production or GCP operation was performed. Fixed SQL, database design,
+Application and Migration remain unchanged. Production remains **NO-GO**; the
+Proxy and Migration Security Gates and Draft state remain unchanged.

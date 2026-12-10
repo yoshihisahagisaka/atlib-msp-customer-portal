@@ -64,10 +64,11 @@ function Invoke-Native([string]$File,[string[]]$Arguments,[int]$TimeoutMs=30000,
     $psi.RedirectStandardOutput=$true;$psi.RedirectStandardError=$true
     $psi.Arguments=($Arguments|ForEach-Object{if($_ -match '[\s"]'){ '"'+$_.Replace('"','\"')+'"' }else{$_}})-join' '
     $process=[Diagnostics.Process]::new();$process.StartInfo=$psi
+    if($Mode-eq'Isolated' -and $failClosedArmed -and $env:SG_OPERATOR_TEST_NATIVE_UNPROVEN-eq'true'){throw 'NATIVE_TREE_KILL_UNPROVEN_STOP'}
     if(-not $process.Start()){throw 'NATIVE_START_STOP'}
     $outTask=$process.StandardOutput.ReadToEndAsync();$errTask=$process.StandardError.ReadToEndAsync()
     $timedOut=-not $process.WaitForExit($TimeoutMs)
-    if($timedOut){$killer=Start-Process taskkill.exe -ArgumentList @('/PID',[string]$process.Id,'/T','/F') -WindowStyle Hidden -PassThru -Wait;if($killer.ExitCode-ne0){$process.Kill()};if(-not$process.WaitForExit(5000)-or(Get-Process -Id $process.Id -ErrorAction SilentlyContinue)){throw 'NATIVE_TREE_KILL_UNPROVEN_STOP'}}
+    if($timedOut){$killer=Start-Process taskkill.exe -ArgumentList @('/PID',[string]$process.Id,'/T','/F') -WindowStyle Hidden -PassThru -Wait;if($killer.ExitCode-ne0){$process.Kill();$null=$process.WaitForExit(5000);throw 'NATIVE_TREE_KILL_UNPROVEN_STOP'};if(-not$process.WaitForExit(5000)-or(Get-Process -Id $process.Id -ErrorAction SilentlyContinue)){throw 'NATIVE_TREE_KILL_UNPROVEN_STOP'}}
     if(-not[Threading.Tasks.Task]::WaitAll(@($outTask,$errTask),5000)){throw 'NATIVE_PIPE_WAIT_STOP'}
     $out=@(($outTask.Result -split "`r?`n")|Where-Object{$_ -ne ''});$err=@(($errTask.Result -split "`r?`n")|Where-Object{$_ -ne ''})
     [pscustomobject]@{ExitCode=if($timedOut){-999}else{$process.ExitCode};TimedOut=$timedOut;Stdout=$out;Stderr=$err}
@@ -185,10 +186,11 @@ try {
   $finalSql=[IO.Path]::GetTempFileName()
   try{[IO.File]::WriteAllText($finalSql,"SELECT datallowconn::text||'|'||(SELECT count(*) FROM pg_stat_activity WHERE datname='secure_guard')::text FROM pg_database WHERE datname='secure_guard';`n",[Text.UTF8Encoding]::new($false));$final=Invoke-Psql 'postgres' 'postgres' $adminPassword $finalSql;if($Mode-eq'Isolated' -and $env:SG_OPERATOR_TEST_INJECT-eq'FINAL_STATE_MISMATCH'){$final.Stdout=@('true|1')};if($final.TimedOut-or$final.ExitCode-ne0-or$final.Stderr.Count-or$final.Stdout.Count-ne1-or$final.Stdout[0]-ne'true|0'){throw 'FINAL_STATE_STOP'}}finally{Remove-Item $finalSql -Force}
   $failClosedArmed = $false
-  if($ArmMarkerPath){Remove-Item -LiteralPath $ArmMarkerPath -Force -ErrorAction SilentlyContinue}
   $success = $true
   [pscustomobject]@{ Result=if($Mode-eq'Production'){'OPERATOR_PASS_PENDING_LAUNCHER'}else{'PASS'}; Database=$database; DenialChecks=6; ProductionNoGo=$true } | ConvertTo-Json -Compress
 } catch {
+  $unproven=$_.Exception.Message-match'NATIVE_(?:TREE_KILL_UNPROVEN|PIPE_WAIT)_STOP'
+  if($failClosedArmed -and $unproven){throw 'ARMED_PROCESS_STOP_UNPROVEN_STOP'}
   if ($failClosedArmed) { Set-FailClosed;if($ArmMarkerPath){Remove-Item -LiteralPath $ArmMarkerPath -Force -ErrorAction SilentlyContinue} }
   throw
 } finally {
