@@ -17,8 +17,10 @@ test('Production operator contains no fixture or acceptance placeholder', () => 
 });
 test('Production launcher fixes the reviewed GCP, IAP, TLS and cleanup path', () => {
   for(const term of ['msp-zabbix','asia-northeast1','secumie-sg-shared-prod-db','msp-frontend-server','--tunnel-through-iap','--strict-host-key-checking=yes','putty','PGPASSWORD','CLEANUP_STOP']) assert.match(launcher,new RegExp(term));
-  assert.match(launcher,/pointInTimeRecoveryEnabled/);assert.match(launcher,/status-ne'SUCCESSFUL'/);assert.match(launcher,/Get-NetTCPConnection/);
+  assert.match(launcher,/pointInTimeRecoveryEnabled/);assert.match(launcher,/status-ne'SUCCESSFUL'/);assert.match(launcher,/netstat\.exe/);
   assert.doesNotMatch(launcher,/--sslmode=disable|StrictHostKeyChecking=no/);
+  for(const term of ['EncodedCommand','LISTENER_OWNERSHIP_STOP','PROTECTED_SERVICE_SET_STOP','FailClosedOnly','FINAL_PASS_BOUNDARY_STOP','NATIVE_TIMEOUT_STOP']) assert.match(launcher,new RegExp(term));
+  assert.doesNotMatch(launcher,/Start-Process\s+-FilePath\s+'gcloud\.cmd'/);
 });
 test('read-only acceptance is substantive and fail-closed', () => {
   assert.match(sql, /^BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;/);

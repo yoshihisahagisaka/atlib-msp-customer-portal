@@ -543,3 +543,12 @@ jobs:
           SECURE_GUARD_DB_E2E_PORT: '55432'
           SG_OPERATOR_TEST_CA: /tmp/sg-operator-ca.crt
           SG_OPERATOR_TEST_PSQL: /usr/lib/postgresql/16/bin/psql
+
+  production-launcher-windows-e2e:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Windows PowerShell 5.1 launcher boundary acceptance
+        shell: powershell
+        run: powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File test/integration/secureGuardProductionLauncherE2E.ps1

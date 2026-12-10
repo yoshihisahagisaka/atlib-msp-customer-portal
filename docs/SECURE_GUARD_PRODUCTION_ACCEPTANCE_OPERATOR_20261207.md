@@ -89,3 +89,39 @@ Raw-byte SHA-256 values:
 
 CI evidence: run `47995630888`, job `147238160076`, PASS in 49 seconds.
 Production remains **NO-GO** and the Migration Security Gate remains in force.
+
+## 2026-12-10 Production Launcher limited correction
+
+The launcher boundary was corrected without changing the accepted database
+SQL or database design. It now starts the established gcloud/PuTTY/IAP path
+through a UTF-16LE `EncodedCommand`, checks the exact loopback forward and
+requires the listener PID to belong to the launched process tree. It records
+only owned PIDs and never terminates an unrelated listener.
+
+The pre/post GCP gate fixes the project, region, instance, private IP, CA
+validity and the five protected Cloud Run services. A post-gate failure after
+the operator succeeds invokes the operator's bounded `FailClosedOnly` path and
+requires `false|0`. Final PASS is emitted only after the owned process,
+listener, temporary CA and process environment are gone. Native stdout/stderr,
+process exit, kill and pipe waits are finite.
+
+Windows PowerShell 5.1 dynamic evidence used non-secret isolated external-I/O
+fixtures. The normal path, post-gate STOP, fail-closed state and cleanup all
+passed. The Linux PostgreSQL 16 operator test now requires the exact STOP
+classification and rejects timeout exit 124 for all 13 negative cases. A
+separate `windows-latest` CI job runs the Launcher boundary acceptance.
+
+Raw-byte SHA-256 values for this review state:
+
+- launcher: `7a14681283cdfbe8e06494c061827f241f375b64c4ede8f3d168e9b9243200ff`
+- operator: `68350cc49f5c61a48648bf37b8e5ef7ccc4e0e6c51ac013bb9de3b7ec42d5a7e`
+- fixed Step 1: `94f6f0c101285b5565a4d29eb833c8f59bf32f1b41d9c8e4f2569321ea65e167`
+- read-only acceptance SQL: `0df7568d539927db8655b5d8c908cae77a94ca01e1953b442b263c4c9fd6c6eb`
+- denial helper: `6942c3b824f29eb5faf09325cc80acd249269a1d2c255c770c80f3f0f8c7122a`
+- asset manifest: `4ab59c7fba920af05bf8ccf373e9d4b1559084571e93947d5fd1bfe3c5152e60`
+- listener fixture: `a5f9ba5a7ff0145bbb3adf4b59ed604bc154f7907f22d2b8f950599a9049d775`
+- operator fixture: `979d7f4492018954081bf4d66e9acd6639edc60ac65e0d9fa7c4d9334d5a7a00`
+- Windows Launcher E2E: `56acf5e5b247f7c1734f12c2099ed1e30f733ab3c7aa5c05b7dd8f3783feb0ce`
+
+No Production or GCP operation was performed. Production remains **NO-GO**;
+the Migration Security Gate and Draft state remain unchanged.

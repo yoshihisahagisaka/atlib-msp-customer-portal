@@ -66,22 +66,22 @@ test('real TLS PG16 operator completes and fail-closes an actual negative path',
   const badHash=path.join(temp,'bad-hash.json');fs.writeFileSync(badHash,JSON.stringify({step1Sha256:sha(step1),assets:[{path:'secureGuardProductionAcceptance.sql',sha256:'0'.repeat(64)}]}));
   const badStep=path.join(temp,'bad-step.json');fs.writeFileSync(badStep,JSON.stringify({step1Sha256:'0'.repeat(64),assets:[]}));
   const preflightNegatives=[
-   ['missing-psql',changed(args,'-PsqlPath',path.join(temp,'missing-psql')),env],
-   ['wrong-psql-version',changed(args,'-PsqlPath',process.execPath),env],
-   ['missing-manifest',changed(args,'-AssetManifestPath',path.join(temp,'missing.json')),env],
-   ['manifest-sha',changed(args,'-AssetManifestSha256','0'.repeat(64)),env],
-   ['missing-asset',changed(changed(args,'-AssetManifestPath',badAsset),'-AssetManifestSha256',sha(badAsset)),env],
-   ['asset-sha',changed(changed(args,'-AssetManifestPath',badHash),'-AssetManifestSha256',sha(badHash)),env],
-   ['step1-sha',changed(changed(args,'-AssetManifestPath',badStep),'-AssetManifestSha256',sha(badStep)),env],
-   ['missing-ca',args,{...env,SG_OPERATOR_TEST_CA:path.join(temp,'missing-ca')}],
-   ['missing-admin-secret',args,{...env,SG_TEST_SECRET_SECUMIE_PROD_DB_BOOTSTRAP_PASSWORD:''}],
+   ['missing-psql','PSQL16_REQUIRED',changed(args,'-PsqlPath',path.join(temp,'missing-psql')),env],
+   ['wrong-psql-version','PSQL16_REQUIRED',changed(args,'-PsqlPath',process.execPath),env],
+   ['missing-manifest','ASSET_MISSING',changed(args,'-AssetManifestPath',path.join(temp,'missing.json')),env],
+   ['manifest-sha','ASSET_SHA_MISMATCH',changed(args,'-AssetManifestSha256','0'.repeat(64)),env],
+   ['missing-asset','ASSET_MISSING',changed(changed(args,'-AssetManifestPath',badAsset),'-AssetManifestSha256',sha(badAsset)),env],
+   ['asset-sha','ASSET_SHA_MISMATCH',changed(changed(args,'-AssetManifestPath',badHash),'-AssetManifestSha256',sha(badHash)),env],
+   ['step1-sha','ASSET_SHA_MISMATCH',changed(changed(args,'-AssetManifestPath',badStep),'-AssetManifestSha256',sha(badStep)),env],
+   ['missing-ca','CA_NOT_FOUND',args,{...env,SG_OPERATOR_TEST_CA:path.join(temp,'missing-ca')}],
+   ['missing-admin-secret','SECRET_ACCESS_STOP',args,{...env,SG_TEST_SECRET_SECUMIE_PROD_DB_BOOTSTRAP_PASSWORD:''}],
   ];
-  for(const [name,badArgs,badEnv] of preflightNegatives){const result=spawnSync('timeout',['20s','pwsh',...badArgs],{cwd:root,env:badEnv,encoding:'utf8'});assert.notEqual(result.status,0,name)}
+  for(const [name,reason,badArgs,badEnv] of preflightNegatives){const result=spawnSync('timeout',['20s','pwsh',...badArgs],{cwd:root,env:badEnv,encoding:'utf8'});assert.notEqual(result.status,0,name);assert.notEqual(result.status,124,`${name}: timeout`);assert.match(`${result.stdout}\n${result.stderr}`,new RegExp(reason),name)}
   const ok=spawnSync('timeout',['75s','pwsh',...args],{cwd:root,env,encoding:'utf8'});assert.equal(ok.status,0,`stdout=${ok.stdout}\nstderr=${ok.stderr}`);assert.match(ok.stdout,/"Result":"PASS"/);
   const a=connect();await a.connect();assert.equal((await a.query("SELECT datallowconn FROM pg_database WHERE datname='secure_guard'")).rows[0].datallowconn,true);await a.query('ALTER DATABASE secure_guard ALLOW_CONNECTIONS false');await a.end();
-  for(const injection of ['STEP1_MARKER_MISSING','ACCEPTANCE_MARKER_MISSING','ROLE_AUTH_MISMATCH','FINAL_STATE_MISMATCH']){
+  for(const [injection,reason] of [['STEP1_MARKER_MISSING','SQL_MARKER_STOP'],['ACCEPTANCE_MARKER_MISSING','SQL_MARKER_STOP'],['ROLE_AUTH_MISMATCH','ROLE_AUTH_STOP'],['FINAL_STATE_MISMATCH','FINAL_STATE_STOP']]){
    await setup();env.SG_OPERATOR_TEST_INJECT=injection;
-   const bad=spawnSync('timeout',['75s','pwsh',...args],{cwd:root,env,encoding:'utf8'});assert.notEqual(bad.status,0,injection);
+   const bad=spawnSync('timeout',['75s','pwsh',...args],{cwd:root,env,encoding:'utf8'});assert.notEqual(bad.status,0,injection);assert.notEqual(bad.status,124,`${injection}: timeout`);assert.match(`${bad.stdout}\n${bad.stderr}`,new RegExp(reason),injection);
    const verify=connect();await verify.connect();const state=await verify.query("SELECT datallowconn,(SELECT count(*)::int FROM pg_stat_activity WHERE datname='secure_guard') sessions FROM pg_database WHERE datname='secure_guard'");assert.deepEqual(state.rows[0],{datallowconn:false,sessions:0},injection);await verify.end();
   }
  }finally{fs.rmSync(temp,{recursive:true,force:true});await cleanup()}

@@ -5,7 +5,8 @@ param(
   [string]$CaPath,
   [string]$AssetManifestPath,
   [Parameter(Mandatory=$true)][string]$AssetManifestSha256,
-  [ValidateSet('Production','Isolated')][string]$Mode = 'Production'
+  [ValidateSet('Production','Isolated')][string]$Mode = 'Production',
+  [ValidateSet('Accept','FailClosedOnly')][string]$Action = 'Accept'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -60,7 +61,8 @@ function Invoke-Native([string]$File,[string[]]$Arguments,[int]$TimeoutMs=30000,
     if(-not $process.Start()){throw 'NATIVE_START_STOP'}
     $outTask=$process.StandardOutput.ReadToEndAsync();$errTask=$process.StandardError.ReadToEndAsync()
     $timedOut=-not $process.WaitForExit($TimeoutMs)
-    if($timedOut){$process.Kill();$process.WaitForExit()}
+    if($timedOut){$process.Kill();if(-not$process.WaitForExit(5000)){throw 'NATIVE_KILL_WAIT_STOP'}}
+    if(-not[Threading.Tasks.Task]::WaitAll(@($outTask,$errTask),5000)){throw 'NATIVE_PIPE_WAIT_STOP'}
     $out=@(($outTask.Result -split "`r?`n")|Where-Object{$_ -ne ''});$err=@(($errTask.Result -split "`r?`n")|Where-Object{$_ -ne ''})
     [pscustomobject]@{ExitCode=if($timedOut){-999}else{$process.ExitCode};TimedOut=$timedOut;Stdout=$out;Stderr=$err}
   } finally {
@@ -127,6 +129,12 @@ try {
   $env:PGSSLMODE='verify-ca'; $env:PGSSLROOTCERT=$CaPath; $env:PGCONNECT_TIMEOUT='8'
   $adminPassword = Get-Secret $adminSecret
 
+  if($Action-eq'FailClosedOnly'){
+    Set-FailClosed
+    [pscustomobject]@{Result='FAIL_CLOSED';Database=$database;Verified='false|0'}|ConvertTo-Json -Compress
+    return
+  }
+
   $preflight = [IO.Path]::GetTempFileName()
   try {
     [IO.File]::WriteAllText($preflight,"SELECT current_user||'|'||current_database()||'|'||(current_setting('server_version_num')::int/10000)::text||'|'||datallowconn::text||'|'||(SELECT count(*) FROM pg_stat_activity WHERE datname='secure_guard')::text FROM pg_database WHERE datname='secure_guard';`n",[Text.UTF8Encoding]::new($false))
@@ -160,7 +168,7 @@ try {
   try{[IO.File]::WriteAllText($finalSql,"SELECT datallowconn::text||'|'||(SELECT count(*) FROM pg_stat_activity WHERE datname='secure_guard' AND pid<>pg_backend_pid())::text FROM pg_database WHERE datname='secure_guard';`n",[Text.UTF8Encoding]::new($false));$final=Invoke-Psql 'secure_guard' 'postgres' $adminPassword $finalSql;if($Mode-eq'Isolated' -and $env:SG_OPERATOR_TEST_INJECT-eq'FINAL_STATE_MISMATCH'){$final.Stdout=@('true|1')};if($final.TimedOut-or$final.ExitCode-ne0-or$final.Stderr.Count-or$final.Stdout.Count-ne1-or$final.Stdout[0]-ne'true|0'){throw 'FINAL_STATE_STOP'}}finally{Remove-Item $finalSql -Force}
   $failClosedArmed = $false
   $success = $true
-  [pscustomobject]@{ Result='PASS'; Database=$database; DenialChecks=6; ProductionNoGo=$true } | ConvertTo-Json -Compress
+  [pscustomobject]@{ Result=if($Mode-eq'Production'){'OPERATOR_PASS_PENDING_LAUNCHER'}else{'PASS'}; Database=$database; DenialChecks=6; ProductionNoGo=$true } | ConvertTo-Json -Compress
 } catch {
   if ($failClosedArmed) { Set-FailClosed }
   throw
