@@ -240,6 +240,32 @@ Fixed Step 1, database design, Application and Migration are unchanged. No
 Production or GCP operation was performed. Production remains **NO-GO**; the
 Proxy and Migration Security Gates and Draft state remain unchanged.
 
+## 2026-12-10 GCP pre-gate JSON-array boundary correction
+
+The one approved Production launcher execution stopped before IAP and database
+access with `CLOUD_SQL_OPERATION_STOP:PRE`, while the immediate read-back
+returned zero running operations. Windows PowerShell 5.1 reproduction confirmed
+the cause: `ConvertFrom-Json` returns a JSON array as one non-enumerated array
+object, so wrapping `[]` with the prior `@(Json ...)` expression produced an
+outer count of one.
+
+The launcher now distinguishes JSON objects from JSON lists. All list responses
+(operations, backups and services) must be a valid JSON array and are explicitly
+enumerated before collection. Empty output, JSON `null`, malformed JSON,
+unexpected object/list shape, nonzero native exit and stderr all stop rather
+than becoming an empty list. The encoded gcloud boundary explicitly propagates
+`LASTEXITCODE`. Operation filters and all existing gate thresholds are
+unchanged.
+
+Windows PowerShell 5.1 dynamically verified empty/one/multiple list counts of
+0/1/2 and the malformed/null/object/nonzero fail-closed paths. The existing
+launcher boundary E2E remains green. A read-only live gcloud comparison returned
+array-shaped output with normalized counts: operations 0, latest backups 1 and
+regional services 12. No IAP, database or Secret connection, SQL, Production or
+GCP change was performed. A new Owner approval is required before any launcher
+Production execution. Production remains **NO-GO** and Draft, Proxy and
+Migration Security Gates remain in force.
+
 ## 2026-12-10 arm handoff limited correction
 
 The operator now retains the atomic `ARMED` marker after its final database
