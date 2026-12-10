@@ -209,3 +209,33 @@ The rejected Proxy candidate was not revisited. Its Security STOP remains
 pending an official immutable image that passes the unchanged gate. No
 Production or GCP operation was performed. Production remains **NO-GO**; all
 Security Gates and the Draft state remain unchanged.
+
+## 2026-12-10 default safe-return final delta
+
+The accepting operator now writes a run-unique, non-secret atomic arm marker
+only after its own exact read-only preflight passes and immediately before
+fixed Step 1. The launcher therefore distinguishes a known pre-arm STOP from
+an armed or unknown result. A pre-arm mismatch performs no recovery DDL. If
+owned-process-tree termination or pipe completion is unproved while armed,
+the launcher emits an unproved STOP and does not invoke recovery DDL.
+
+Safe return reuses fixed Step 1's PostgreSQL advisory transaction lock
+`7161113`. It verifies the `postgres` database, `postgres` role, PostgreSQL 16,
+lock ownership and zero target sessions before conditionally disabling target
+connections in the same transaction. Lock contention fails before DDL. After
+COMMIT, a separate administrator connection must independently return exact
+`false|0`; otherwise recovery remains unproved.
+
+Changed-boundary evidence covers Accept-internal preflight mismatch with zero
+database change, an unproved owned tree with no recovery DDL, live PostgreSQL
+16 advisory-lock contention with no DDL, and lock-released safe return with
+independent `false|0`. Raw-byte SHA-256 values are:
+
+- launcher: `5f026f35027e3daffa74e81c0a27120f9ca5025a9545ea3ecb0e882811a36531`
+- operator: `7651f548df435c7b079aef122f517ba02e1e6a68984cf465b8fd54f76407e1ed`
+- operator fixture: `e14a25313b04c10c15497d409d011fa6b156aa20e4be6d9d73ab29aec3efc2f9`
+- Windows Launcher E2E: `ae453a9caab36a2b1c2e52a3e49b64620ac2007dc4afa9921cd786463b729ee9`
+
+Fixed Step 1, database design, Application and Migration are unchanged. No
+Production or GCP operation was performed. Production remains **NO-GO**; the
+Proxy and Migration Security Gates and Draft state remain unchanged.

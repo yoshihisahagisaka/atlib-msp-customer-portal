@@ -8,7 +8,8 @@ param(
   [ValidateSet('Production','Isolated')][string]$Mode = 'Production',
   [ValidateSet('Accept','PreflightOnly','FailClosedOnly')][string]$Action = 'Accept',
   [string]$GcloudPath = 'gcloud.cmd',
-  [int]$SecretTimeoutMs = 15000
+  [int]$SecretTimeoutMs = 15000,
+  [string]$ArmMarkerPath
 )
 
 $ErrorActionPreference = 'Stop'
@@ -114,11 +115,15 @@ function Invoke-Denial([string]$Role,[string]$Password,[string]$BlockedDb,[strin
 function Set-FailClosed {
   if (-not $adminPassword) { return }
   $sql = Join-Path ([IO.Path]::GetTempPath()) ('sg-failclosed-'+[guid]::NewGuid().ToString('N')+'.sql')
+  $readback = Join-Path ([IO.Path]::GetTempPath()) ('sg-failclosed-readback-'+[guid]::NewGuid().ToString('N')+'.sql')
   try {
-    [IO.File]::WriteAllText($sql,"DO `$`$ BEGIN IF EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname='secure_guard') THEN RAISE EXCEPTION 'SG_FAIL_CLOSED_ACTIVE_SESSION'; END IF; END `$`$;`nALTER DATABASE secure_guard ALLOW_CONNECTIONS false;`nSELECT datallowconn::text || '|' || (SELECT count(*) FROM pg_stat_activity WHERE datname='secure_guard')::text FROM pg_database WHERE datname='secure_guard';`n",[Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText($sql,"BEGIN;`nSET LOCAL lock_timeout='5s';`nSET LOCAL statement_timeout='10s';`nDO `$`$ BEGIN IF current_database()<>'postgres' OR current_user<>'postgres' OR current_setting('server_version_num')::int/10000<>16 THEN RAISE EXCEPTION 'SG_FAIL_CLOSED_TARGET_STOP'; END IF; IF NOT pg_try_advisory_xact_lock(7161113::bigint) THEN RAISE EXCEPTION 'SG_FAIL_CLOSED_STEP1_BUSY'; END IF; IF EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname='secure_guard') THEN RAISE EXCEPTION 'SG_FAIL_CLOSED_ACTIVE_SESSION'; END IF; END `$`$;`nSELECT format('ALTER DATABASE %I ALLOW_CONNECTIONS false','secure_guard') FROM pg_database WHERE datname='secure_guard' AND datallowconn `\gexec`nCOMMIT;`n",[Text.UTF8Encoding]::new($false))
     $result = Invoke-Psql 'postgres' 'postgres' $adminPassword $sql
-    if ($result.TimedOut -or $result.ExitCode -ne 0 -or $result.Stderr.Count -or $result.Stdout.Count-ne3 -or $result.Stdout[0]-ne'DO' -or $result.Stdout[1]-ne'ALTER DATABASE' -or $result.Stdout[2]-ne'false|0') { throw 'FAIL_CLOSED_VERIFY_STOP' }
-  } finally { Remove-Item -LiteralPath $sql -Force }
+    if ($result.TimedOut -or $result.ExitCode -ne 0 -or $result.Stderr.Count -or $result.Stdout[-1]-ne'COMMIT') { throw 'FAIL_CLOSED_VERIFY_STOP' }
+    [IO.File]::WriteAllText($readback,"SELECT datallowconn::text || '|' || (SELECT count(*) FROM pg_stat_activity WHERE datname='secure_guard')::text FROM pg_database WHERE datname='secure_guard';`n",[Text.UTF8Encoding]::new($false))
+    $verified = Invoke-Psql 'postgres' 'postgres' $adminPassword $readback
+    if ($verified.TimedOut -or $verified.ExitCode -ne 0 -or $verified.Stderr.Count -or $verified.Stdout.Count-ne1 -or $verified.Stdout[0]-ne'false|0') { throw 'FAIL_CLOSED_READBACK_STOP' }
+  } finally { Remove-Item -LiteralPath $sql,$readback -Force -ErrorAction SilentlyContinue }
 }
 
 try {
@@ -136,6 +141,7 @@ try {
 
   if($Action-eq'FailClosedOnly'){
     Set-FailClosed
+    if($ArmMarkerPath){Remove-Item -LiteralPath $ArmMarkerPath -Force -ErrorAction SilentlyContinue}
     [pscustomobject]@{Result='FAIL_CLOSED';Database=$database;Verified='false|0'}|ConvertTo-Json -Compress
     return
   }
@@ -144,6 +150,7 @@ try {
   try {
     [IO.File]::WriteAllText($preflight,"SELECT current_user||'|'||current_database()||'|'||(current_setting('server_version_num')::int/10000)::text||'|'||datallowconn::text||'|'||(SELECT count(*) FROM pg_stat_activity WHERE datname='secure_guard')::text FROM pg_database WHERE datname='secure_guard';`n",[Text.UTF8Encoding]::new($false))
     $pre = Invoke-Psql 'postgres' 'postgres' $adminPassword $preflight
+    if($Mode-eq'Isolated' -and $env:SG_OPERATOR_TEST_INJECT-eq'PREFLIGHT_MISMATCH'){$pre.Stdout=@('postgres|postgres|16|true|0')}
     if ($pre.TimedOut -or $pre.ExitCode -ne 0 -or $pre.Stderr.Count -or $pre.Stdout.Count -ne 1 -or $pre.Stdout[0] -ne 'postgres|postgres|16|false|0') { throw 'PREFLIGHT_STOP' }
   } finally { Remove-Item $preflight -Force }
 
@@ -152,6 +159,7 @@ try {
     return
   }
 
+  if($ArmMarkerPath){$markerTemp="$ArmMarkerPath.tmp";[IO.File]::WriteAllText($markerTemp,'ARMED',[Text.UTF8Encoding]::new($false));Move-Item -LiteralPath $markerTemp -Destination $ArmMarkerPath -Force}
   $failClosedArmed = $true
   $step1 = Invoke-Psql 'postgres' 'postgres' $adminPassword $Step1Path
   if($Mode-eq'Isolated' -and $env:SG_OPERATOR_TEST_INJECT-eq'STEP1_MARKER_MISSING'){$step1.Stderr=@($step1.Stderr|Where-Object{$_-notmatch'SG_RESUME_DATABASE_ACL_VERIFIED'})}
@@ -177,10 +185,11 @@ try {
   $finalSql=[IO.Path]::GetTempFileName()
   try{[IO.File]::WriteAllText($finalSql,"SELECT datallowconn::text||'|'||(SELECT count(*) FROM pg_stat_activity WHERE datname='secure_guard')::text FROM pg_database WHERE datname='secure_guard';`n",[Text.UTF8Encoding]::new($false));$final=Invoke-Psql 'postgres' 'postgres' $adminPassword $finalSql;if($Mode-eq'Isolated' -and $env:SG_OPERATOR_TEST_INJECT-eq'FINAL_STATE_MISMATCH'){$final.Stdout=@('true|1')};if($final.TimedOut-or$final.ExitCode-ne0-or$final.Stderr.Count-or$final.Stdout.Count-ne1-or$final.Stdout[0]-ne'true|0'){throw 'FINAL_STATE_STOP'}}finally{Remove-Item $finalSql -Force}
   $failClosedArmed = $false
+  if($ArmMarkerPath){Remove-Item -LiteralPath $ArmMarkerPath -Force -ErrorAction SilentlyContinue}
   $success = $true
   [pscustomobject]@{ Result=if($Mode-eq'Production'){'OPERATOR_PASS_PENDING_LAUNCHER'}else{'PASS'}; Database=$database; DenialChecks=6; ProductionNoGo=$true } | ConvertTo-Json -Compress
 } catch {
-  if ($failClosedArmed) { Set-FailClosed }
+  if ($failClosedArmed) { Set-FailClosed;if($ArmMarkerPath){Remove-Item -LiteralPath $ArmMarkerPath -Force -ErrorAction SilentlyContinue} }
   throw
 } finally {
   Remove-Item Env:PGPASSWORD,Env:PGSSLMODE,Env:PGSSLROOTCERT,Env:PGCONNECT_TIMEOUT -ErrorAction SilentlyContinue
