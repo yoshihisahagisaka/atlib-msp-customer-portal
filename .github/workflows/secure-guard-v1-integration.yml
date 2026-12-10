@@ -16,6 +16,7 @@ on:
       - feat/sg-staging-mfa-006-candidate-20261129
       - feat/sg-staging-mfa-app-20261129
       - fix/sg-mfa-auth-ui-20261129
+      - feat/secure-guard-prod-bootstrap-20261205
     paths:
       - 'src/**'
       - 'public/**'
@@ -33,6 +34,12 @@ on:
       - 'cloudbuild.secure-guard-bootstrap-production.yaml'
       - 'deploy/secure-guard-db-bootstrap-prod-once.yaml.template'
       - 'scripts/readiness/verifySecureGuardMigrationManifest.cjs'
+      - 'scripts/readiness/secureGuardProductionAcceptanceOperator.ps1'
+      - 'scripts/readiness/secureGuardProductionAcceptanceLauncher.ps1'
+      - 'scripts/readiness/secureGuardProductionAcceptanceAssets.json'
+      - 'scripts/readiness/secureGuardProductionAcceptance.sql'
+      - 'scripts/readiness/secureGuardProductionStep1.sql'
+      - 'scripts/readiness/secureGuardConnectionDenied.cjs'
       - 'package.json'
       - 'package-lock.json'
       - 'tsconfig.secure-guard-migration.json'
@@ -113,6 +120,28 @@ jobs:
           echo "APP_LOCKFILE=VERIFIED"
       - name: Install locked dependencies
         run: npm ci
+      - name: Install PostgreSQL 16 client for Production operator E2E
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo install -d -m 0755 /usr/share/postgresql-common/pgdg
+          curl --fail --silent --show-error https://www.postgresql.org/media/keys/ACCC4CF8.asc | sudo tee /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc >/dev/null
+          echo 'deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt noble-pgdg main' | sudo tee /etc/apt/sources.list.d/pgdg.list >/dev/null
+          sudo apt-get update
+          sudo apt-get install --yes postgresql-client-16
+          /usr/lib/postgresql/16/bin/psql --version | grep -E '^psql \(PostgreSQL\) 16\.'
+      - name: Enable TLS and Production capacity in isolated PostgreSQL 16
+        shell: bash
+        run: |
+          set -euo pipefail
+          openssl req -new -x509 -nodes -days 2 -subj '/CN=localhost' -keyout /tmp/sg-server.key -out /tmp/sg-server.crt
+          docker cp /tmp/sg-server.key "${{ job.services.postgres.id }}:/tmp/sg-server.key"
+          docker cp /tmp/sg-server.crt "${{ job.services.postgres.id }}:/tmp/sg-server.crt"
+          docker exec -u root "${{ job.services.postgres.id }}" sh -c 'chown postgres:postgres /tmp/sg-server.key /tmp/sg-server.crt && chmod 600 /tmp/sg-server.key'
+          docker exec "${{ job.services.postgres.id }}" psql -U postgres -c "ALTER SYSTEM SET ssl='on'" -c "ALTER SYSTEM SET ssl_cert_file='/tmp/sg-server.crt'" -c "ALTER SYSTEM SET ssl_key_file='/tmp/sg-server.key'" -c "ALTER SYSTEM SET max_connections='400'"
+          docker restart "${{ job.services.postgres.id }}"
+          for i in {1..30}; do pg_isready -h 127.0.0.1 -p 55432 -U postgres && break; sleep 1; done
+          cp /tmp/sg-server.crt /tmp/sg-operator-ca.crt
       - name: Verify checkout unchanged by locked install
         shell: bash
         run: |
@@ -121,6 +150,8 @@ jobs:
           echo "APP_DEPENDENCY_LOCKFILE=IMMUTABLE_PASS"
       - name: Offline regression suite
         run: npm test
+      - name: Production operator offline contract
+        run: npm run test:secure-guard-prod-operator
       - name: Compile legacy monthly-report batch for Zod4 compatibility
         run: npm run build:batch
       - name: Dedicated SG migration typecheck
@@ -172,6 +203,13 @@ jobs:
           CI: 'true'
           NODE_ENV: 'test'
           SECURE_GUARD_PROD_BOOTSTRAP_E2E_ENABLED: 'true'
+          SECURE_GUARD_DB_E2E_HOST: '127.0.0.1'
+          SECURE_GUARD_DB_E2E_PORT: '55432'
+      - name: Isolated PG16 Production operator SQLSTATE acceptance
+        run: npm run test:secure-guard-prod-operator-e2e
+        env:
+          CI: 'true'
+          SECURE_GUARD_PROD_OPERATOR_E2E_ENABLED: 'true'
           SECURE_GUARD_DB_E2E_HOST: '127.0.0.1'
           SECURE_GUARD_DB_E2E_PORT: '55432'
       - name: Dedicated migration image startup and replay acceptance
@@ -451,3 +489,71 @@ jobs:
             exit 1
           fi
           echo "SG_MIGRATION_IMAGE_SECURITY=CI_PASS_GCP_SCAN_STILL_REQUIRED"
+
+  production-operator-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: local_ci_fixture_password_not_a_secret
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install locked dependencies and PostgreSQL 16 client
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci
+          sudo install -d -m 0755 /usr/share/postgresql-common/pgdg
+          curl --fail --silent --show-error https://www.postgresql.org/media/keys/ACCC4CF8.asc | sudo tee /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc >/dev/null
+          echo 'deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt noble-pgdg main' | sudo tee /etc/apt/sources.list.d/pgdg.list >/dev/null
+          sudo apt-get update
+          sudo apt-get install --yes postgresql-client-16
+      - name: Enable isolated TLS and production capacity
+        shell: bash
+        run: |
+          set -euo pipefail
+          openssl req -new -x509 -nodes -days 2 -subj '/CN=localhost' -keyout /tmp/sg-server.key -out /tmp/sg-server.crt
+          docker cp /tmp/sg-server.key "${{ job.services.postgres.id }}:/tmp/sg-server.key"
+          docker cp /tmp/sg-server.crt "${{ job.services.postgres.id }}:/tmp/sg-server.crt"
+          docker exec -u root "${{ job.services.postgres.id }}" sh -c 'chown postgres:postgres /tmp/sg-server.key /tmp/sg-server.crt && chmod 600 /tmp/sg-server.key'
+          docker exec "${{ job.services.postgres.id }}" psql -U postgres -c "ALTER SYSTEM SET ssl='on'" -c "ALTER SYSTEM SET ssl_cert_file='/tmp/sg-server.crt'" -c "ALTER SYSTEM SET ssl_key_file='/tmp/sg-server.key'" -c "ALTER SYSTEM SET max_connections='400'"
+          docker restart "${{ job.services.postgres.id }}"
+          for i in {1..30}; do pg_isready -h 127.0.0.1 -p 55432 -U postgres && break; sleep 1; done
+          cp /tmp/sg-server.crt /tmp/sg-operator-ca.crt
+      - name: Production operator full-path dynamic acceptance
+        shell: pwsh
+        run: npm run test:secure-guard-prod-operator-full-e2e
+        env:
+          CI: 'true'
+          SECURE_GUARD_PROD_OPERATOR_FULL_E2E_ENABLED: 'true'
+          SECURE_GUARD_DB_E2E_PORT: '55432'
+          SG_OPERATOR_TEST_CA: /tmp/sg-operator-ca.crt
+          SG_OPERATOR_TEST_PSQL: /usr/lib/postgresql/16/bin/psql
+
+  production-launcher-windows-e2e:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Preserve reviewed raw bytes on Windows
+        shell: powershell
+        run: |
+          git config core.autocrlf false
+          git checkout-index --all --force
+      - name: Windows PowerShell 5.1 launcher boundary acceptance
+        shell: powershell
+        run: powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File test/integration/secureGuardProductionLauncherE2E.ps1

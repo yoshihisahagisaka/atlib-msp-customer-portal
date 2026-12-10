@@ -1,0 +1,14 @@
+{
+  "profile": "secure-guard-production-acceptance-20261208",
+  "step1Sha256": "94f6f0c101285b5565a4d29eb833c8f59bf32f1b41d9c8e4f2569321ea65e167",
+  "assets": [
+    {
+      "path": "secureGuardProductionAcceptance.sql",
+      "sha256": "0df7568d539927db8655b5d8c908cae77a94ca01e1953b442b263c4c9fd6c6eb"
+    },
+    {
+      "path": "secureGuardConnectionDenied.cjs",
+      "sha256": "6942c3b824f29eb5faf09325cc80acd249269a1d2c255c770c80f3f0f8c7122a"
+    }
+  ]
+}
