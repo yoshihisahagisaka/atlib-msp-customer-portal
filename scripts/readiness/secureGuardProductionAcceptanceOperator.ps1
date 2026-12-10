@@ -6,7 +6,9 @@ param(
   [string]$AssetManifestPath,
   [Parameter(Mandatory=$true)][string]$AssetManifestSha256,
   [ValidateSet('Production','Isolated')][string]$Mode = 'Production',
-  [ValidateSet('Accept','FailClosedOnly')][string]$Action = 'Accept'
+  [ValidateSet('Accept','PreflightOnly','FailClosedOnly')][string]$Action = 'Accept',
+  [string]$GcloudPath = 'gcloud.cmd',
+  [int]$SecretTimeoutMs = 15000
 )
 
 $ErrorActionPreference = 'Stop'
@@ -44,9 +46,12 @@ function Get-Secret([string]$Name) {
     if (-not $value) { throw "SECRET_ACCESS_STOP:$Name" }
     return $value
   }
-  $value = & gcloud.cmd secrets versions access 1 --secret=$Name --project=$project
-  if ($LASTEXITCODE -ne 0 -or -not $value) { throw "SECRET_ACCESS_STOP:$Name" }
-  return [string]$value
+  $quoted=@('secrets','versions','access','1',"--secret=$Name","--project=$project")|ForEach-Object{"'"+([string]$_).Replace("'","''")+"'"}
+  $command="& '"+$GcloudPath.Replace("'","''")+"' "+($quoted-join' ')
+  $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
+  $result=Invoke-Native 'powershell.exe' @('-NoProfile','-NonInteractive','-EncodedCommand',$encoded) $SecretTimeoutMs @{}
+  if ($result.TimedOut -or $result.ExitCode -ne 0 -or $result.Stderr.Count -or $result.Stdout.Count -ne 1 -or -not $result.Stdout[0]) { throw "SECRET_ACCESS_STOP:$Name" }
+  return [string]$result.Stdout[0]
 }
 
 function Invoke-Native([string]$File,[string[]]$Arguments,[int]$TimeoutMs=30000,[hashtable]$Environment=@{}) {
@@ -61,7 +66,7 @@ function Invoke-Native([string]$File,[string[]]$Arguments,[int]$TimeoutMs=30000,
     if(-not $process.Start()){throw 'NATIVE_START_STOP'}
     $outTask=$process.StandardOutput.ReadToEndAsync();$errTask=$process.StandardError.ReadToEndAsync()
     $timedOut=-not $process.WaitForExit($TimeoutMs)
-    if($timedOut){$process.Kill();if(-not$process.WaitForExit(5000)){throw 'NATIVE_KILL_WAIT_STOP'}}
+    if($timedOut){$killer=Start-Process taskkill.exe -ArgumentList @('/PID',[string]$process.Id,'/T','/F') -WindowStyle Hidden -PassThru -Wait;if($killer.ExitCode-ne0){$process.Kill()};if(-not$process.WaitForExit(5000)-or(Get-Process -Id $process.Id -ErrorAction SilentlyContinue)){throw 'NATIVE_TREE_KILL_UNPROVEN_STOP'}}
     if(-not[Threading.Tasks.Task]::WaitAll(@($outTask,$errTask),5000)){throw 'NATIVE_PIPE_WAIT_STOP'}
     $out=@(($outTask.Result -split "`r?`n")|Where-Object{$_ -ne ''});$err=@(($errTask.Result -split "`r?`n")|Where-Object{$_ -ne ''})
     [pscustomobject]@{ExitCode=if($timedOut){-999}else{$process.ExitCode};TimedOut=$timedOut;Stdout=$out;Stderr=$err}
@@ -110,9 +115,9 @@ function Set-FailClosed {
   if (-not $adminPassword) { return }
   $sql = Join-Path ([IO.Path]::GetTempPath()) ('sg-failclosed-'+[guid]::NewGuid().ToString('N')+'.sql')
   try {
-    [IO.File]::WriteAllText($sql,"ALTER DATABASE secure_guard ALLOW_CONNECTIONS false;`nSELECT datallowconn::text || '|' || (SELECT count(*) FROM pg_stat_activity WHERE datname='secure_guard')::text FROM pg_database WHERE datname='secure_guard';`n",[Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText($sql,"DO `$`$ BEGIN IF EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname='secure_guard') THEN RAISE EXCEPTION 'SG_FAIL_CLOSED_ACTIVE_SESSION'; END IF; END `$`$;`nALTER DATABASE secure_guard ALLOW_CONNECTIONS false;`nSELECT datallowconn::text || '|' || (SELECT count(*) FROM pg_stat_activity WHERE datname='secure_guard')::text FROM pg_database WHERE datname='secure_guard';`n",[Text.UTF8Encoding]::new($false))
     $result = Invoke-Psql 'postgres' 'postgres' $adminPassword $sql
-    if ($result.TimedOut -or $result.ExitCode -ne 0 -or $result.Stderr.Count -or $result.Stdout.Count-ne2 -or $result.Stdout[0]-ne'ALTER DATABASE' -or $result.Stdout[1]-ne'false|0') { throw 'FAIL_CLOSED_VERIFY_STOP' }
+    if ($result.TimedOut -or $result.ExitCode -ne 0 -or $result.Stderr.Count -or $result.Stdout.Count-ne3 -or $result.Stdout[0]-ne'DO' -or $result.Stdout[1]-ne'ALTER DATABASE' -or $result.Stdout[2]-ne'false|0') { throw 'FAIL_CLOSED_VERIFY_STOP' }
   } finally { Remove-Item -LiteralPath $sql -Force }
 }
 
@@ -141,6 +146,11 @@ try {
     $pre = Invoke-Psql 'postgres' 'postgres' $adminPassword $preflight
     if ($pre.TimedOut -or $pre.ExitCode -ne 0 -or $pre.Stderr.Count -or $pre.Stdout.Count -ne 1 -or $pre.Stdout[0] -ne 'postgres|postgres|16|false|0') { throw 'PREFLIGHT_STOP' }
   } finally { Remove-Item $preflight -Force }
+
+  if($Action-eq'PreflightOnly'){
+    [pscustomobject]@{Result='PREFLIGHT_PASS';Database=$database;Verified='false|0'}|ConvertTo-Json -Compress
+    return
+  }
 
   $failClosedArmed = $true
   $step1 = Invoke-Psql 'postgres' 'postgres' $adminPassword $Step1Path

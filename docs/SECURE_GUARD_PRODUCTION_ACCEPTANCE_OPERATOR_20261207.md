@@ -175,3 +175,37 @@ Migration Image Security Gate.
 
 No Production or GCP operation was performed. Production remains **NO-GO**;
 the Migration Security Gate and Draft state remain unchanged.
+
+## 2026-12-10 final pre-execution safety boundary
+
+The launcher now runs an explicit read-only operator preflight before arming
+the mutating acceptance path. A preflight mismatch stops without invoking the
+fail-closed mutation path, preserving the zero-change contract. The accepting
+operator repeats the same exact `postgres|postgres|16|false|0` check before
+fixed Step 1.
+
+After Step 1 is armed, a timeout or unavailable result stops the owned native
+process tree before fail-close is attempted. Fail-close first refuses to run
+while any `secure_guard` session remains, then requires the exact final
+`false|0` catalog readback. An unproved process stop or cleanup produces an
+explicit unproved STOP and can never emit final PASS. Secret Manager access is
+bounded by a 15-second default native timeout and uses the established UTF-16LE
+`EncodedCommand` boundary; its timeout path is dynamically tested with a
+non-secret slow fixture.
+
+Windows PowerShell 5.1 dynamic evidence covers normal completion, preflight
+zero-change STOP, post-gate fail-close, unknown-result owned-child termination,
+exact `false|0`, cleanup-unproved STOP and bounded Secret retrieval. Raw-byte
+SHA-256 values are:
+
+- launcher: `6e82624d3aa0d3f710b6afe4c2c14197f0440c2f16ebc802be8a59f82453a2fb`
+- operator: `2b41d8667a39ecca4b31811516a9d3b96f8780aa4414a997ba6bc7ee62318845`
+- operator fixture: `b4a8a912955e5d912846e51aedfd51cf7999938226f734c62e9acfb56fbd5ce3`
+- psql version fixture: `2b65921712d0a9d46226acb0343b38e8bb45a633697888afbb07c172b1a73221`
+- bounded Secret fixture: `631291a5ad059a9582d896ff6d860c56a35da94ae79c0451fe1d55b5ed64431f`
+- Windows Launcher E2E: `aea4ad9aa3e5a392e4f1ef553e67e792d19e88777fd83201f41c8b41e4477204`
+
+The rejected Proxy candidate was not revisited. Its Security STOP remains
+pending an official immutable image that passes the unchanged gate. No
+Production or GCP operation was performed. Production remains **NO-GO**; all
+Security Gates and the Draft state remain unchanged.
