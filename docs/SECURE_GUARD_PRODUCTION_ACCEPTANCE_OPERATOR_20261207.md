@@ -161,12 +161,17 @@ the former immutable digest: two `golang.org/x/net` findings at `v0.63.0`
 reported packages. All artifact severities are `UNKNOWN`, so the existing
 Critical/High/Unknown gate correctly counted eight.
 
-An official-registry replacement candidate is fixed immutably at
-`gcr.io/cloud-sql-connectors/cloud-sql-proxy@sha256:e0cbea7b63455c1635d354ef456696d019dd02a5db47bf1994e849823e71ae89`.
-Only the Production Bootstrap template, its scan target and the documented
-scan command changed. The existing CI Security Gate must prove
-Critical/High/Unknown zero; no exception or threshold relaxation is allowed.
-This Proxy gate remains separate from the Migration Image Security Gate.
+The official-registry replacement candidate
+`sha256:e0cbea7b63455c1635d354ef456696d019dd02a5db47bf1994e849823e71ae89`
+was evaluated by the unchanged CI Security Gate in run `48470040947`. It
+failed with Critical/High/Unknown `9`, so it was rejected and was not retained
+in the Production template. In addition to the six CVE IDs above, the
+candidate reports `GO-2026-5932` in `golang.org/x/crypto` `v0.58.0` (fixed in
+`0.58.1-0.20261009181718-2f1f834330b2`); its `golang.org/x/net` is `v0.62.0`
+and its Go `stdlib` remains `v1.27.4`. The existing Proxy digest and Security
+STOP therefore remain unchanged pending an official immutable image that
+passes Critical/High/Unknown zero. This gate remains separate from the
+Migration Image Security Gate.
 
 No Production or GCP operation was performed. Production remains **NO-GO**;
 the Migration Security Gate and Draft state remain unchanged.

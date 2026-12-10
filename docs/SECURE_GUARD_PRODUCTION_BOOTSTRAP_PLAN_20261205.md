@@ -81,7 +81,7 @@ Read back the completed Build and resolve the immutable digest before scanning. 
 
 ```powershell
 gcloud.cmd artifacts docker images scan `<BOOTSTRAP_IMAGE_AT_DIGEST>` --project=msp-zabbix --remote --location=asia
-gcloud.cmd artifacts docker images scan `"gcr.io/cloud-sql-connectors/cloud-sql-proxy@sha256:e0cbea7b63455c1635d354ef456696d019dd02a5db47bf1994e849823e71ae89`" --project=msp-zabbix --remote --location=asia
+gcloud.cmd artifacts docker images scan `"gcr.io/cloud-sql-connectors/cloud-sql-proxy@sha256:e2f76afa419dafa07229fdfe7dfaf5814f68c6e4b82658669ef187d90c9c55d0`" --project=msp-zabbix --remote --location=asia
 ```
 
 `list-vulnerabilities` must return zero CRITICAL, HIGH and UNKNOWN findings for both scan IDs. A scan error, incomplete result or finding is STOP. The exact reviewed Job YAML is rendered with the Bootstrap digest and applied only after the separate execution approval; `--execute-now` is prohibited.

@@ -97,7 +97,7 @@ test('One-time Production Job fixes digest placeholders, Secret versions and no 
   assert.match(job, /timeoutSeconds: '900'/);
   assert.match(job, /run\.googleapis\.com\/network-interfaces: '\[\{"network":"default","subnetwork":"default"\}\]'/);
   assert.match(job, /--private-ip/);
-  assert.match(job, /cloud-sql-proxy@sha256:e0cbea7b63455c1635d354ef456696d019dd02a5db47bf1994e849823e71ae89/);
+  assert.match(job, /cloud-sql-proxy@sha256:e2f76afa419dafa07229fdfe7dfaf5814f68c6e4b82658669ef187d90c9c55d0/);
   assert.match(job, /secumie-sg-shared-prod-db/);
   assert.match(job, /SG_BOOTSTRAP_RECOVERY_APPROVED, value: 'false'/);
   for (const secret of [
