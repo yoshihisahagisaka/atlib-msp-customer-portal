@@ -549,6 +549,11 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+      - name: Preserve reviewed raw bytes on Windows
+        shell: powershell
+        run: |
+          git config core.autocrlf false
+          git checkout-index --all --force
       - name: Windows PowerShell 5.1 launcher boundary acceptance
         shell: powershell
         run: powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File test/integration/secureGuardProductionLauncherE2E.ps1

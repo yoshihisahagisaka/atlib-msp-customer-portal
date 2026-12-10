@@ -66,7 +66,7 @@ test('real TLS PG16 operator completes and fail-closes an actual negative path',
   const badHash=path.join(temp,'bad-hash.json');fs.writeFileSync(badHash,JSON.stringify({step1Sha256:sha(step1),assets:[{path:'secureGuardProductionAcceptance.sql',sha256:'0'.repeat(64)}]}));
   const badStep=path.join(temp,'bad-step.json');fs.writeFileSync(badStep,JSON.stringify({step1Sha256:'0'.repeat(64),assets:[]}));
   const preflightNegatives=[
-   ['missing-psql','PSQL16_REQUIRED',changed(args,'-PsqlPath',path.join(temp,'missing-psql')),env],
+   ['missing-psql','PSQL16_NOT_FOUND',changed(args,'-PsqlPath',path.join(temp,'missing-psql')),env],
    ['wrong-psql-version','PSQL16_REQUIRED',changed(args,'-PsqlPath',process.execPath),env],
    ['missing-manifest','ASSET_MISSING',changed(args,'-AssetManifestPath',path.join(temp,'missing.json')),env],
    ['manifest-sha','ASSET_SHA_MISMATCH',changed(args,'-AssetManifestSha256','0'.repeat(64)),env],
