@@ -266,6 +266,29 @@ GCP change was performed. A new Owner approval is required before any launcher
 Production execution. Production remains **NO-GO** and Draft, Proxy and
 Migration Security Gates remain in force.
 
+## 2026-12-10 protected-service project-scope correction
+
+The live `msp-zabbix` inventory contains twelve Ready services. The established
+internal PPAP production set in that project is `ppap-upload-service`,
+`ppap-download-service` and `ppap-virus-scan`; the scan service is Ready at
+revision `ppap-virus-scan-recipient-note-fix2` and its non-secret Cloud SQL
+annotation targets `msp-customer-portal-db`.
+
+`ppap-sso-verify-service` is separately Ready at revision
+`ppap-sso-verify-service-00020-vqm` in project `atlib-sso-verify-spike`. Its
+Cloud SQL annotation also targets `msp-customer-portal-db`, not the acceptance
+target `secumie-sg-shared-prod-db`. Historical inventory records the deliberate
+project split for OAuth consent isolation. It must not be required as though it
+were an `msp-zabbix` service.
+
+The fixed same-project protected set is therefore corrected only by replacing
+`ppap-sso-verify-service` with `ppap-virus-scan`. The five-service exact-set,
+Ready condition, before/after revision-and-URL equality and all other GCP gate
+conditions remain strict. No service, GCP, database or Secret change was made.
+Production execution requires a new fixed Launcher SHA and separate Owner
+approval. Production remains **NO-GO**; Draft, Proxy and Migration Security
+Gates remain in force.
+
 ## 2026-12-10 arm handoff limited correction
 
 The operator now retains the atomic `ARMED` marker after its final database
