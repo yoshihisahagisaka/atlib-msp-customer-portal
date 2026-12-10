@@ -165,7 +165,7 @@ try {
     }
   } finally { Remove-Item $roleSql -Force }
   $finalSql=[IO.Path]::GetTempFileName()
-  try{[IO.File]::WriteAllText($finalSql,"SELECT datallowconn::text||'|'||(SELECT count(*) FROM pg_stat_activity WHERE datname='secure_guard' AND pid<>pg_backend_pid())::text FROM pg_database WHERE datname='secure_guard';`n",[Text.UTF8Encoding]::new($false));$final=Invoke-Psql 'secure_guard' 'postgres' $adminPassword $finalSql;if($Mode-eq'Isolated' -and $env:SG_OPERATOR_TEST_INJECT-eq'FINAL_STATE_MISMATCH'){$final.Stdout=@('true|1')};if($final.TimedOut-or$final.ExitCode-ne0-or$final.Stderr.Count-or$final.Stdout.Count-ne1-or$final.Stdout[0]-ne'true|0'){throw 'FINAL_STATE_STOP'}}finally{Remove-Item $finalSql -Force}
+  try{[IO.File]::WriteAllText($finalSql,"SELECT datallowconn::text||'|'||(SELECT count(*) FROM pg_stat_activity WHERE datname='secure_guard')::text FROM pg_database WHERE datname='secure_guard';`n",[Text.UTF8Encoding]::new($false));$final=Invoke-Psql 'postgres' 'postgres' $adminPassword $finalSql;if($Mode-eq'Isolated' -and $env:SG_OPERATOR_TEST_INJECT-eq'FINAL_STATE_MISMATCH'){$final.Stdout=@('true|1')};if($final.TimedOut-or$final.ExitCode-ne0-or$final.Stderr.Count-or$final.Stdout.Count-ne1-or$final.Stdout[0]-ne'true|0'){throw 'FINAL_STATE_STOP'}}finally{Remove-Item $finalSql -Force}
   $failClosedArmed = $false
   $success = $true
   [pscustomobject]@{ Result=if($Mode-eq'Production'){'OPERATOR_PASS_PENDING_LAUNCHER'}else{'PASS'}; Database=$database; DenialChecks=6; ProductionNoGo=$true } | ConvertTo-Json -Compress

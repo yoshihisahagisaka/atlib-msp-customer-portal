@@ -125,3 +125,48 @@ Raw-byte SHA-256 values for this review state:
 
 No Production or GCP operation was performed. Production remains **NO-GO**;
 the Migration Security Gate and Draft state remain unchanged.
+
+## 2026-12-10 execution boundary and Proxy Security correction
+
+The remaining Windows execution boundary is fail-closed without changing the
+accepted SQL or database design. Every `gcloud.cmd` invocation now uses the
+established PowerShell UTF-16LE `EncodedCommand` boundary and bounded native
+stdout, stderr, process and pipe waits. A non-secret `.cmd` fixture proves that
+a spaced argument and an equals-form option cross the real Windows batch-file
+boundary unchanged.
+
+Once the acceptance operator starts, any abnormal exit or unavailable result
+invokes the bounded `FailClosedOnly` path and independently requires the exact
+`false|0` result. A normal acceptance ends its target-database connection and
+uses a new `postgres` database connection for the final exact `true|0`
+catalog/session readback. The Launcher emits its single final PASS only after
+the post-GCP gate and owned-process, listener, CA and environment cleanup pass.
+
+Windows PowerShell 5.1 dynamic evidence covers the normal path, post-gate
+failure, unknown operator result, fail-closed readback, `.cmd` argument
+boundary and cleanup. Raw-byte SHA-256 values are:
+
+- launcher: `b2eb819fc9fcbd7b5fb662bbf6d02fed694430a7c3b8e6b1687ff141c18e67e4`
+- operator: `aa8d1b5215ad43ae7a10c1008e96ed713063375d8feb63980c2b41f22464674c`
+- operator fixture: `407738da1504f5faa3ee425badfa37c5ad33904578cc39948975db9b46d05880`
+- gcloud `.cmd` fixture: `73d4d7d98745f820df75cb25261852a55323bc0febd3ee11d7f81c34405c18a0`
+- Windows Launcher E2E: `98973097e2b4e2d95869f3cdf6324baab5f4bef088827a5a12682a8f3c96dadd`
+
+The saved Proxy scan artifact `16358092906` reported eight findings against
+the former immutable digest: two `golang.org/x/net` findings at `v0.63.0`
+(fixed in `v0.64.0`) and six Go `stdlib` findings at `v1.27.4` (fixed in
+`v1.27.5`, with five also fixed on the `1.26.12` line). The CVEs are
+`CVE-2026-97044`, `CVE-2026-97047`, `CVE-2026-97048`, `CVE-2026-97049`,
+`CVE-2026-97050`, and `CVE-2026-97053`; `97044` and `97047` affect both
+reported packages. All artifact severities are `UNKNOWN`, so the existing
+Critical/High/Unknown gate correctly counted eight.
+
+An official-registry replacement candidate is fixed immutably at
+`gcr.io/cloud-sql-connectors/cloud-sql-proxy@sha256:e0cbea7b63455c1635d354ef456696d019dd02a5db47bf1994e849823e71ae89`.
+Only the Production Bootstrap template, its scan target and the documented
+scan command changed. The existing CI Security Gate must prove
+Critical/High/Unknown zero; no exception or threshold relaxation is allowed.
+This Proxy gate remains separate from the Migration Image Security Gate.
+
+No Production or GCP operation was performed. Production remains **NO-GO**;
+the Migration Security Gate and Draft state remain unchanged.

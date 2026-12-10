@@ -250,12 +250,12 @@ jobs:
           ignore-unfixed: 'false'
           exit-code: '0'
       - name: Pull fixed Cloud SQL Proxy image
-        run: docker pull gcr.io/cloud-sql-connectors/cloud-sql-proxy@sha256:e2f76afa419dafa07229fdfe7dfaf5814f68c6e4b82658669ef187d90c9c55d0
+        run: docker pull gcr.io/cloud-sql-connectors/cloud-sql-proxy@sha256:e0cbea7b63455c1635d354ef456696d019dd02a5db47bf1994e849823e71ae89
       - name: Trivy fixed Cloud SQL Proxy security report
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
         with:
           scan-type: image
-          image-ref: gcr.io/cloud-sql-connectors/cloud-sql-proxy@sha256:e2f76afa419dafa07229fdfe7dfaf5814f68c6e4b82658669ef187d90c9c55d0
+          image-ref: gcr.io/cloud-sql-connectors/cloud-sql-proxy@sha256:e0cbea7b63455c1635d354ef456696d019dd02a5db47bf1994e849823e71ae89
           format: json
           output: secure-guard-bootstrap-proxy-vulnerabilities.json
           severity: UNKNOWN,HIGH,CRITICAL
