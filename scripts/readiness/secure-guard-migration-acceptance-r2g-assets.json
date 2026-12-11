@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "baseCommit": "18cd772d597321c6184814b50d5b979469c430c1",
+  "assets": [
+    {
+      "path": "scripts/readiness/InvokeSecureGuardMigrationAcceptanceR2G.ps1",
+      "sha256": "411fffd0e8d9a5e113e30754dca09aab59acb52529eacb05ef089a3241aa78b1"
+    },
+    {
+      "path": "scripts/readiness/secureGuardProductionMigrationAcceptanceR2G.sql",
+      "sha256": "62c7150fe5179d4cf5b1309a24e33f23ff254695967a85b89075e0356281e626"
+    },
+    {
+      "path": "scripts/readiness/validateSecureGuardProductionMigrationAcceptanceR2G.cjs",
+      "sha256": "196fba9a8ba818d3cbb03f9b67d88527211c90955192d9b6ce79ed67b1658378"
+    },
+    {
+      "path": "test/integration/secureGuardMigrationAcceptanceR2GFixture.cjs",
+      "sha256": "22ba80451c8558f36d8935cb84fb833b298e2383dfda598de86af005812d03e9"
+    },
+    {
+      "path": ".github/workflows/secure-guard-migration-acceptance-r2g.yml",
+      "sha256": "f1f33685282e78e9de61bccb25a025e4c72f6ca2492d8eaa00cd3c4dccf45700"
+    }
+  ]
+}
