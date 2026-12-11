@@ -3,11 +3,20 @@ const fs=require('fs');
 const [rawPath,manifestPath]=process.argv.slice(2);
 if(!rawPath||!manifestPath) throw new Error('R2G_VALIDATOR_ARGUMENT_STOP');
 const raw=fs.readFileSync(rawPath,'utf8');
-if(!/^BEGIN\r?$/m.test(raw)||!/^COMMIT\r?$/m.test(raw)) throw new Error('R2G_TRANSACTION_MARKER_STOP');
-const rows=raw.split(/\r?\n/).filter(x=>x.startsWith('{')).map(x=>JSON.parse(x));
-const sections=new Map(rows.map(x=>[x.section,x.rows]));
 const need=['identity','ledger','tables','objects','structure','roles','boundary','dbschema','separation','runtime','overage','grant_options'];
-if(need.some(x=>!sections.has(x))||sections.size!==need.length) throw new Error('R2G_SECTION_STOP');
+const lines=raw.split(/\r?\n/).filter((x,i,a)=>x!==''||i<a.length-1);
+if(lines[0]!=='BEGIN'||lines[1]!=='SET'||lines[2]!=='SET'||lines.at(-1)!=='COMMIT') throw new Error('R2G_TRANSACTION_MARKER_STOP');
+const chunks=[];
+for(const line of lines.slice(3,-1)){
+  if(line.startsWith('{"section"')) chunks.push(line);
+  else if(chunks.length) chunks[chunks.length-1]+=`\n${line}`;
+  else throw new Error('R2G_SECTION_FRAMING_STOP');
+}
+let rows;
+try{rows=chunks.map(x=>JSON.parse(x));}catch{throw new Error('R2G_SECTION_JSON_STOP');}
+if(rows.length!==need.length||rows.some((x,i)=>x.section!==need[i]||!Array.isArray(x.rows))) throw new Error('R2G_SECTION_STOP');
+const sections=new Map(rows.map(x=>[x.section,x.rows]));
+if(sections.size!==need.length) throw new Error('R2G_SECTION_STOP');
 const identity=sections.get('identity');
 if(identity.length!==1||identity[0].database!=='secure_guard'||identity[0].role!=='secure_guard_migration_prod'||!identity[0].version.startsWith('16.')||identity[0].tls!==true) throw new Error('R2G_IDENTITY_TLS_STOP');
 const manifest=JSON.parse(fs.readFileSync(manifestPath,'utf8')).migrations.map(({filename,sha256})=>({filename,sha256}));
@@ -32,5 +41,21 @@ if(runtime.length!==51||runtime.some(x=>x.object==='secure_guard_schema_migratio
 const positives=new Set(['customer_organizations:SELECT','dnsfilter_organization_mappings:SELECT','secure_guard_overage_alerts:SELECT','secure_guard_overage_alerts:INSERT','secure_guard_overage_alerts:UPDATE','secure_guard_overage_alerts_id_seq:USAGE','secure_guard_overage_alerts_id_seq:SELECT']);
 const overage=sections.get('overage');
 if(overage.length!==16||overage.some(x=>x.allowed!==positives.has(`${x.object}:${x.privilege}`))) throw new Error('R2G_OVERAGE_STOP');
-if(sections.get('grant_options').some(x=>x.allowed)) throw new Error('R2G_GRANT_OPTION_STOP');
+const grantRoles=['secure_guard_runtime_prod','secure_guard_overage_prod','secure_guard_migration_prod'];
+const tableNames=['portal_users','customer_organizations','customer_memberships','msp_role_grants','dnsfilter_organization_mappings','secure_guard_receipts','secure_guard_audit_events','secure_guard_overage_alerts','secure_guard_agent_uninstall_claims','secure_guard_mfa_settings','secure_guard_mfa_challenges','secure_guard_mfa_recovery_codes'];
+const expectedGrants=new Map();
+for(const role of grantRoles){
+  for(const privilege of ['CONNECT','CREATE','TEMPORARY']) expectedGrants.set(`${role}|database|secure_guard|${privilege}`,false);
+  for(const privilege of ['USAGE','CREATE']) expectedGrants.set(`${role}|schema|public|${privilege}`,false);
+  for(const object of tableNames) for(const privilege of ['SELECT','INSERT','UPDATE','DELETE']) expectedGrants.set(`${role}|table|${object}|${privilege}`,role==='secure_guard_migration_prod');
+}
+const grants=sections.get('grant_options');
+if(grants.length!==expectedGrants.size) throw new Error('R2G_GRANT_OPTION_STOP');
+const actualGrantKeys=new Set();
+for(const grant of grants){
+  const key=`${grant.role_name}|${grant.kind}|${grant.object_name}|${grant.privilege}`;
+  if(actualGrantKeys.has(key)||!expectedGrants.has(key)||grant.allowed!==expectedGrants.get(key)) throw new Error('R2G_GRANT_OPTION_STOP');
+  actualGrantKeys.add(key);
+}
+if(actualGrantKeys.size!==expectedGrants.size) throw new Error('R2G_GRANT_OPTION_STOP');
 process.stdout.write('R2G_ACCEPTANCE_VALIDATED\n');

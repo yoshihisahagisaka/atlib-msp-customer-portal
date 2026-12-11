@@ -12,15 +12,15 @@
     },
     {
       "path": "scripts/readiness/validateSecureGuardProductionMigrationAcceptanceR2G.cjs",
-      "sha256": "196fba9a8ba818d3cbb03f9b67d88527211c90955192d9b6ce79ed67b1658378"
+      "sha256": "361bcc75fa8bc48d3070994fc069618ddda8695284d75546b798753dc76f8a3b"
     },
     {
       "path": "test/integration/secureGuardMigrationAcceptanceR2GFixture.cjs",
-      "sha256": "22ba80451c8558f36d8935cb84fb833b298e2383dfda598de86af005812d03e9"
+      "sha256": "b96f1e49a8eb34b2f36f4cdb39a78fb1e36dc316f0db7f3889a938d93b3cc236"
     },
     {
       "path": ".github/workflows/secure-guard-migration-acceptance-r2g.yml",
-      "sha256": "f1f33685282e78e9de61bccb25a025e4c72f6ca2492d8eaa00cd3c4dccf45700"
+      "sha256": "6fad330bc0846f489e4f120bd7f5e1ba6e018eb6d75115b9be70bb6a218b86a7"
     }
   ]
 }
