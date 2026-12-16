@@ -477,3 +477,27 @@ label {
 
 .sg-auth-setup-steps { margin: 0.75rem 0 1rem; padding-inline-start: 1.5rem; line-height: 1.65; }
 .sg-auth-setup-steps li + li { margin-top: 0.5rem; }
+
+/* Secure Guard guides: scoped to the two new authenticated pages and entry links. */
+.sg-manual-entry { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.75rem; margin: 0 0 1rem; }
+.sg-home-page .sg-manual-entry { justify-content: flex-end; }
+.sg-manual-page { max-width: 960px; line-height: 1.75; overflow-wrap: anywhere; }
+.sg-manual-header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
+.sg-manual-header h1 { margin: 0; color: var(--color-primary); font-size: 1.65rem; }
+.sg-manual-page a:not(.btn) { color: var(--color-primary); text-decoration: underline; text-underline-offset: 0.15em; }
+.sg-manual-page a:focus-visible { outline: 2px solid var(--color-accent-dark); outline-offset: 3px; }
+.sg-manual-index ol { padding-inline-start: 1.6rem; margin: 0; }
+.sg-manual-index li + li, .sg-manual-section li + li { margin-top: 0.45rem; }
+.sg-manual-section { scroll-margin-top: 1rem; }
+.sg-manual-section h3 { color: var(--color-primary); margin: 1.1rem 0 0.45rem; font-size: 1.05rem; }
+.sg-manual-section ol, .sg-manual-section ul { padding-inline-start: 1.5rem; }
+.sg-manual-note { border-left: 3px solid var(--color-accent-dark); background: #eafbf6; padding: 0.8rem 1rem; border-radius: 4px; }
+.sg-manual-top { text-align: right; margin-bottom: 0; font-size: 0.9rem; }
+.sg-manual-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.2rem; }
+.sg-manual-definitions dt { color: var(--color-primary); font-weight: 700; margin-top: 0.8rem; }
+.sg-manual-definitions dd { margin: 0 0 0.5rem; }
+@media (max-width: 640px) {
+  .sg-manual-columns { grid-template-columns: 1fr; gap: 0; }
+  .sg-manual-header h1 { font-size: 1.4rem; }
+  .sg-home-page .sg-manual-entry { justify-content: flex-start; }
+}

@@ -85,6 +85,12 @@ test('one shared Secure Guard process starts without Portal/Zabbix/SMTP/OAuth an
     }
     assert.equal((await fetch(`${base}/secure-guard-home.html`)).status, 401);
     assert.equal((await fetch(`${base}/secure-guard-admin.html`)).status, 401);
+    for (const url of ['/secure-guard-admin-manual.html', '/secure-guard-customer-manual.html']) {
+      const response = await fetch(base + url);
+      assert.equal(response.status, 401, url);
+      assert.equal(response.headers.get('cache-control'), 'private, no-store');
+      assert.deepEqual(await response.json(), { error: 'AUTH_REQUIRED' });
+    }
 
     // Legacy Portal and legacy admin endpoints are never mounted in this mode.
     for (const url of ['/login.html', '/api/auth/me', '/api/hosts', '/api/admin/settings', '/admin/settings.html']) {

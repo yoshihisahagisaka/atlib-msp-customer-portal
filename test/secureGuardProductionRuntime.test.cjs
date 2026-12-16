@@ -44,6 +44,12 @@ test('production profile excludes legacy startup and defaults DNSFilter writes o
       assert.equal(response.status, 401, url); assert.deepEqual(await response.json(), { error: 'AUTH_REQUIRED' });
     }
     assert.equal((await fetch(base + '/api/secure-guard/overview')).status, 401);
+    for (const url of ['/secure-guard-admin-manual.html', '/secure-guard-customer-manual.html']) {
+      const response = await fetch(base + url);
+      assert.equal(response.status, 401, url);
+      assert.equal(response.headers.get('cache-control'), 'private, no-store');
+      assert.deepEqual(await response.json(), { error: 'AUTH_REQUIRED' });
+    }
   } finally { await stop(child); }
 });
 
@@ -53,5 +59,83 @@ test('production profile fails closed on target and secret contract drift', asyn
     { DNSFILTER_MSP_ID: '999' }, { SECURE_GUARD_AGENT_UNINSTALL_ENABLED: 'true' }]) {
     const child = runProduction({ PORT: '0', ...values }); let stderr = ''; child.stderr.on('data', (x) => { stderr += String(x); }); child.stdout.resume();
     const code = await new Promise((resolve) => child.once('exit', resolve)); assert.notEqual(code, 0); assert.match(stderr, /Fatal startup error:/);
+  }
+});
+
+test('Secure Guard manual routes reuse identity, distinguish MSP and active customer membership, and serve only fixed guides', async () => {
+  const express = require('express');
+  const cookieParser = require('cookie-parser');
+  const fs = require('node:fs');
+  const { registerSecureGuardManualPages } = require('../dist/secureGuardManualPages.js');
+  const app = express();
+  app.use(cookieParser());
+  const identity = {
+    verifySession(token) {
+      if (token === 'invalid') throw new Error('invalid');
+      return { userId: token, sessionVersion: 1 };
+    },
+    async verifyActiveSession(payload) {
+      return payload.userId === 'inactive' ? null : { id: payload.userId };
+    },
+  };
+  const repo = {
+    async hasActiveMspAdminGrant(userId) { return userId === 'msp'; },
+    async listActiveMemberships(userId) {
+      if (userId === 'db-error') throw new Error('unavailable');
+      return ['org-admin', 'operator', 'viewer'].includes(userId) ? [{ membershipId: 'synthetic', role: userId }] : [];
+    },
+  };
+  registerSecureGuardManualPages(app, identity, repo);
+  const server = app.listen(0, '127.0.0.1');
+  try {
+    await new Promise((resolve) => server.once('listening', resolve));
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const admin = '/secure-guard-admin-manual.html';
+    const customer = '/secure-guard-customer-manual.html';
+    const get = (url, user) => fetch(base + url, { headers: user ? { Cookie: `secure_guard_session=${user}` } : {} });
+    const cases = [
+      [admin, null, 401], [customer, null, 401],
+      [admin, 'invalid', 401], [customer, 'invalid', 401],
+      [admin, 'inactive', 403], [customer, 'inactive', 403],
+      [admin, 'org-admin', 403], [admin, 'operator', 403], [admin, 'viewer', 403],
+      [admin, 'msp', 200], [customer, 'org-admin', 200],
+      [customer, 'operator', 200], [customer, 'viewer', 200],
+      [customer, 'msp', 403], [customer, 'no-membership', 403],
+      [customer, 'db-error', 503],
+    ];
+    for (const [route, user, status] of cases) {
+      const response = await get(route, user);
+      assert.equal(response.status, status, `${route} / ${user}`);
+      assert.equal(response.headers.get('cache-control'), 'private, no-store');
+      if (status === 200) {
+        assert.match(response.headers.get('content-type'), /^text\/html/);
+        const body = await response.text();
+        assert.match(body, /<nav[^>]*aria-label="目次"/);
+        assert.doesNotMatch(body, /<script\b/i);
+        if (route === admin) {
+          assert.match(body, /全体管理者マニュアル/);
+          assert.match(body, /href="\/secure-guard-admin.html"/);
+          assert.match(body, /割当数を転記/);
+        } else {
+          assert.match(body, /ご利用ガイド/);
+          assert.match(body, /href="\/secure-guard-home.html"/);
+          assert.match(body, /ご契約・料金・台数変更・解約のご案内/);
+          assert.match(body, /最後の管理者は停止できません/);
+          assert.doesNotMatch(body, /app\.dnsfilter\.com|help\.dnsfilter\.com|仕入|MSP|Organization ID|全体管理者マニュアル/);
+        }
+      } else await response.arrayBuffer();
+    }
+    const adminHome = fs.readFileSync(path.join(__dirname, '../public/secure-guard-admin.html'), 'utf8');
+    const customerHome = fs.readFileSync(path.join(__dirname, '../public/secure-guard-home.html'), 'utf8');
+    assert.match(adminHome, /href="\/secure-guard-admin-manual.html"/);
+    assert.match(customerHome, /href="\/secure-guard-customer-manual.html"/);
+    assert.doesNotMatch(customerHome, /secure-guard-admin-manual/);
+    assert.equal(fs.existsSync(path.join(__dirname, '../public/secure-guard-admin-manual.html')), false);
+    assert.equal(fs.existsSync(path.join(__dirname, '../public/secure-guard-customer-manual.html')), false);
+    const mutation = await fetch(base + admin, { method: 'POST', headers: { Cookie: 'secure_guard_session=msp' } });
+    assert.equal(mutation.status, 404);
+    await mutation.arrayBuffer();
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
   }
 });
