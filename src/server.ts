@@ -1,3 +1,4 @@
+import { registerSecureGuardManualPages } from './secureGuardManualPages';
 import path from 'path';
 import { startIsolatedSecureGuardStaging } from './secureGuardStagingRuntime';
 import { startIsolatedSecureGuardProduction } from './secureGuardProductionRuntime';
@@ -253,6 +254,7 @@ async function main(): Promise<void> {
     res.sendFile(path.join(__dirname, '../public/secure-guard-admin.html')),
   );
 
+  registerSecureGuardManualPages(app, secureGuardIdentityService, secureGuardRepo);
   app.use(express.static(path.join(__dirname, '../public')));
 
   const listener = app.listen(config.port, () => {

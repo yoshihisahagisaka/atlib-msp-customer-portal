@@ -1,3 +1,4 @@
+import { registerSecureGuardManualPages } from './secureGuardManualPages';
 import path from 'path';
 import express from 'express';
 import cookieParser from 'cookie-parser';
@@ -112,6 +113,7 @@ export async function startIsolatedSecureGuardProduction(): Promise<void> {
   app.get('/secure-guard-accept.html', (_req, res) => { res.set('Cache-Control', 'no-store'); res.sendFile(path.join(__dirname, '../public/secure-guard-accept.html')); });
   app.get('/secure-guard-home.html', requireSecureGuardIdentity(identity), (_req, res) => res.sendFile(path.join(__dirname, '../public/secure-guard-home.html')));
   app.get('/secure-guard-admin.html', requireSecureGuardIdentity(identity), requireMspAdmin(repo), (_req, res) => res.sendFile(path.join(__dirname, '../public/secure-guard-admin.html')));
+  registerSecureGuardManualPages(app, identity, repo);
   app.get('/css/style.css', (_req, res) => res.sendFile(path.join(__dirname, '../public/css/style.css')));
   for (const filename of ['secureGuard.js', 'secureGuardHome.js', 'secureGuardAdmin.js', 'vendor/qrcode-generator-2.0.4.js']) {
     app.get(`/js/${filename}`, (_req, res) => res.sendFile(path.join(__dirname, '../public/js', filename)));

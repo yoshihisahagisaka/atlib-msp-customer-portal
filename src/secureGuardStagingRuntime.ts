@@ -1,3 +1,4 @@
+import { registerSecureGuardManualPages } from './secureGuardManualPages';
 import path from 'path';
 import express from 'express';
 import cookieParser from 'cookie-parser';
@@ -152,6 +153,7 @@ export async function startIsolatedSecureGuardStaging(): Promise<void> {
     res.sendFile(path.join(__dirname, '../public/secure-guard-home.html')));
   app.get('/secure-guard-admin.html', requireSecureGuardIdentity(identity), requireMspAdmin(repo), (_req, res) =>
     res.sendFile(path.join(__dirname, '../public/secure-guard-admin.html')));
+  registerSecureGuardManualPages(app, identity, repo);
   // The shared Staging profile exposes only Secure Guard assets, not Portal JS.
   app.get('/css/style.css', (_req, res) =>
     res.sendFile(path.join(__dirname, '../public/css/style.css')));
