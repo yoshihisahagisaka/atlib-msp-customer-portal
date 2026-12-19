@@ -20,33 +20,112 @@ async function sgAdminFetch(path, options = {}) {
 
 let sgOrganizations = [];
 let sgSyncInFlight = false;
+let sgSyncVerified = false;
+let sgSuspendInFlight = false;
+let sgMissingRemoteIds = new Set();
 let sgDetailSequence = 0;
 let sgInvitationAttempted = false;
 const sgScope = sgNode('managed-organization-select');
 
-function sgSelectedOrganization() { return sgOrganizations.find((org) => org.id === sgScope.value); }
+function sgMissingRemote(org) { return Boolean(org.dnsfilterOrganizationId && sgMissingRemoteIds.has(org.dnsfilterOrganizationId)); }
+function sgAvailable(org) {
+  return Boolean(org && org.status === 'active' && org.mappingStatus === 'active' && org.dnsfilterOrganizationId && !sgMissingRemote(org));
+}
+function sgCanSuspend(org) {
+  return Boolean(org && org.status === 'active' && sgMissingRemote(org) && sgSyncVerified && !sgSyncInFlight && !sgSuspendInFlight);
+}
+function sgSelectedOrganization() { return sgOrganizations.find((org) => org.id === sgScope.value && sgAvailable(org)); }
+
+function sgRenderOrganizationReview() {
+  const review = sgOrganizations.filter((org) => !sgAvailable(org));
+  const section = sgNode('organization-review');
+  section.hidden = review.length === 0;
+  sgStatus('organization-review-summary', '連携要確認・停止済み顧客（' + review.length + '件）');
+  const list = sgNode('organization-review-list');
+  list.replaceChildren();
+  for (const org of review) {
+    const item = document.createElement('div');
+    item.className = 'sg-overage-item';
+    const heading = document.createElement('h3');
+    heading.textContent = org.organizationName;
+    item.append(heading);
+    let note;
+    if (org.status === 'suspended' && org.dnsfilterOrganizationId) note = '停止済み（履歴保持）';
+    else if (sgMissingRemote(org)) note = sgSyncVerified ? 'DNSFilter側に存在しません（要確認）' : '前回同期でDNSFilter側に存在しませんでした（再同期してください）';
+    else note = '要確認（DNSFilter連携未完了）';
+    item.append(sgText(note));
+    if (org.status === 'active' && sgMissingRemote(org)) {
+      const stop = document.createElement('button');
+      stop.type = 'button'; stop.className = 'btn btn-secondary';
+      stop.textContent = '利用停止';
+      stop.disabled = !sgCanSuspend(org);
+      stop.addEventListener('click', () => sgSuspendMissingOrganization(org.id));
+      item.append(stop);
+    }
+    list.append(item);
+  }
+}
 
 function sgRenderOrganizations() {
   const before = sgScope.value;
   sgScope.replaceChildren(new Option('選択してください', ''));
   sgNode('organizations').replaceChildren();
-  for (const org of sgOrganizations) {
-    const available = org.status === 'active' && org.mappingStatus === 'active' && org.dnsfilterOrganizationId;
-    const option = new Option(org.organizationName, org.id);
-    option.disabled = !available;
-    sgScope.add(option);
+  for (const org of sgOrganizations.filter(sgAvailable)) {
+    sgScope.add(new Option(org.organizationName, org.id));
     const row = document.createElement('button'); row.type = 'button'; row.className = 'sg-admin-customer';
-    row.disabled = !available || sgSyncInFlight;
+    row.disabled = sgSyncInFlight;
     row.append(document.createTextNode(org.organizationName));
     const note = document.createElement('small');
-    note.textContent = available ? '連携済み・有効' : '要確認（停止中またはDNSFilter連携未完了）';
+    note.textContent = sgSyncVerified ? '連携済み・有効' : '連携状態未確認（登録情報）';
     row.append(note);
-    row.addEventListener('click', () => { sgScope.value = org.id; sgInvitationAttempted = false; sgStatus('invitation-status', ''); sgRenderOrganizationsSelection(); sgLoadDetails(); });
+    row.addEventListener('click', () => { if (!sgAvailable(org) || sgSyncInFlight) return; sgScope.value = org.id; sgInvitationAttempted = false; sgStatus('invitation-status', ''); sgRenderOrganizationsSelection(); sgLoadDetails(); });
     row.dataset.organizationId = org.id;
     sgNode('organizations').append(row);
   }
-  sgScope.value = sgOrganizations.some((org) => org.id === before && org.status === 'active' && org.mappingStatus === 'active') ? before : '';
+  sgScope.value = sgOrganizations.some((org) => org.id === before && sgAvailable(org)) ? before : '';
   sgRenderOrganizationsSelection();
+  sgRenderOrganizationReview();
+}
+
+async function sgSuspendMissingOrganization(organizationId) {
+  const org = sgOrganizations.find((entry) => entry.id === organizationId);
+  if (!sgCanSuspend(org)) return;
+  if (!window.confirm('「' + org.organizationName + '」がDNSFilterで削除済みであることを確認しましたか？\nSecure Guardの利用を停止します。顧客情報・履歴は削除しません。契約・請求は別途確認してください。')) return;
+  sgSuspendInFlight = true;
+  sgNode('retry-organization-sync').disabled = true;
+  sgRenderOrganizationReview();
+  let patchStarted = false;
+  try {
+    // Use the existing complete, MSP-scoped list. Never infer deletion from a failed GET.
+    const latest = await sgAdminFetch('/dnsfilter/organizations');
+    if (!Array.isArray(latest?.organizations) || !latest.organizations.every((entry) => typeof entry?.id === 'string' && /^\d+$/.test(entry.id)) || new Set(latest.organizations.map((entry) => entry.id)).size !== latest.organizations.length) throw new Error('ORGANIZATION_LIST_UNKNOWN');
+    if (latest.organizations.some((entry) => entry.id === org.dnsfilterOrganizationId)) {
+      sgSyncVerified = false;
+      sgStatus('organization-review-status', 'DNSFilter側で対象顧客が確認できたため停止しませんでした。再同期してください。');
+      return;
+    }
+    patchStarted = true;
+    const updated = await sgAdminFetch('/organizations/' + encodeURIComponent(org.id), {
+      method: 'PATCH', body: JSON.stringify({ status: 'suspended' }),
+    });
+    if (updated?.id !== org.id || updated.status !== 'suspended' || updated.dnsfilterOrganizationId !== org.dnsfilterOrganizationId) throw new Error('ORGANIZATION_SUSPEND_OUTCOME_UNKNOWN');
+    sgOrganizations = sgOrganizations.map((entry) => entry.id === org.id ? { ...entry, status: 'suspended' } : entry);
+    sgMissingRemoteIds.delete(org.dnsfilterOrganizationId);
+    sgStatus('organization-review-status', org.organizationName + 'の利用を停止しました。顧客情報・履歴は保持しています。');
+    sgStatus('organizations-status', '利用停止を反映しました。最新の同期件数は「再同期」で確認できます。');
+    await sgLoadAudit();
+  } catch {
+    sgSyncVerified = false;
+    sgStatus('organization-review-status', patchStarted
+      ? '利用停止の結果が不明です。再同期と監査履歴で確認するまで同じ操作を繰り返さないでください。'
+      : 'DNSFilter側の存在確認ができないため、利用停止しませんでした。再同期してください。');
+  } finally {
+    sgSuspendInFlight = false;
+    sgNode('retry-organization-sync').disabled = false;
+    sgNode('retry-organization-sync').hidden = false;
+    sgRenderOrganizations();
+    if (!sgSelectedOrganization()) await sgLoadDetails();
+  }
 }
 
 function sgRenderOrganizationsSelection() {
@@ -154,7 +233,7 @@ async function sgLoadDetails() {
     sgStatus('sites-status', ''); sgStatus('membership-status', ''); sgStatus('selected-license-status', '');
     return;
   }
-  sgStatus('selected-organization-summary', `${org.organizationName} / DNSFilter連携済み`);
+  sgStatus('selected-organization-summary', `${org.organizationName} / ${sgSyncVerified ? 'DNSFilter連携済み' : '連携状態未確認（登録情報）'}`);
   sgStatus('sites-status', '取得中です。'); sgStatus('membership-status', '取得中です。');
   sgStatus('selected-license-status', `割当数: ${org.allocatedLicenses ?? '未設定'} / 使用数: 未確認`);
   const [sites, memberships] = await Promise.allSettled([
@@ -175,8 +254,10 @@ async function sgLoadDetails() {
 }
 
 async function sgSynchronize() {
-  if (sgSyncInFlight) return;
+  if (sgSyncInFlight || sgSuspendInFlight) return;
   sgSyncInFlight = true;
+  sgSyncVerified = false;
+  sgRenderOrganizationReview();
   sgScope.disabled = true;
   for (const row of sgNode('organizations').children) row.disabled = true;
   sgNode('initial-invitation-form').querySelector('button[type="submit"]').disabled = true;
@@ -186,28 +267,33 @@ async function sgSynchronize() {
   sgStatus('organizations-status', 'DNSFilter配下のOrganizationを同期中です。');
   try {
     const result = await sgAdminFetch('/dnsfilter/organizations/sync', { method: 'POST' });
+    const s = result?.sync;
+    if (!Array.isArray(result?.organizations) || !Array.isArray(s?.issues)) throw new Error('ORGANIZATION_SYNC_OUTCOME_UNKNOWN');
     sgOrganizations = result.organizations;
+    sgMissingRemoteIds = new Set(s.issues.filter((issue) => issue.code === 'LOCAL_MAPPING_NOT_IN_DNSFILTER' && typeof issue.dnsfilterOrganizationId === 'string').map((issue) => issue.dnsfilterOrganizationId));
+    sgSyncVerified = true;
     sgRenderOrganizations();
     await sgLoadDetails();
-    const s = result.sync;
     sgStatus('organizations-status', `同期完了：新規 ${s.imported}件、既存 ${s.skipped}件、失敗 ${s.failed}件、要確認 ${s.needsReview}件。${s.needsReview ? '要確認の連携は自動変更していません。' : ''}`);
-    sgNode('retry-organization-sync').hidden = s.failed === 0;
+    sgNode('retry-organization-sync').hidden = false;
   } catch {
+    sgSyncVerified = false;
     sgStatus('organizations-status', '同期結果を確認できません。取り込み途中の可能性があるため、既存一覧と監査を確認してください。');
     sgNode('retry-organization-sync').hidden = false;
     try { sgOrganizations = (await sgAdminFetch('/organizations')).organizations; sgRenderOrganizations(); await sgLoadDetails(); }
-    catch { sgStatus('admin-error', '既存の顧客一覧も取得できませんでした。'); }
+    catch { sgRenderOrganizations(); sgStatus('admin-error', '既存の顧客一覧も取得できませんでした。'); }
   } finally {
     sgSyncInFlight = false;
     sgScope.disabled = false;
     for (const row of sgNode('organizations').children) {
       const org = sgOrganizations.find((item) => item.id === row.dataset.organizationId);
-      row.disabled = !org || org.status !== 'active' || org.mappingStatus !== 'active' || !org.dnsfilterOrganizationId;
+      row.disabled = !sgAvailable(org);
     }
     const selected = sgSelectedOrganization();
     sgNode('initial-invitation-form').querySelector('button[type="submit"]').disabled = !selected || sgInvitationAttempted;
     sgNode('save-license-allocation').disabled = !selected;
     sgNode('check-license-status').disabled = !selected;
+    sgRenderOrganizationReview();
   }
   await sgLoadAudit();
 }

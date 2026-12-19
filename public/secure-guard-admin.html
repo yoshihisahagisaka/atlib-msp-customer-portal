@@ -19,6 +19,12 @@
     <p id="organizations-status" role="status">同期を開始しています。</p>
     <button type="button" class="btn btn-secondary" id="retry-organization-sync" hidden>再同期</button>
     <div id="organizations"></div>
+    <details id="organization-review" open hidden>
+      <summary id="organization-review-summary">連携要確認・停止済み顧客</summary>
+      <p>DNSFilter側で確認できない顧客と停止済み顧客を表示します。利用停止しても顧客情報・監査履歴は削除されません。</p>
+      <p id="organization-review-status" role="status"></p>
+      <div id="organization-review-list"></div>
+    </details>
   </section>
   <div class="sg-admin-grid">
     <section class="card">
