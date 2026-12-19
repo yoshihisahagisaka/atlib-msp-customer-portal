@@ -112,6 +112,18 @@ test('Secure Guard manual routes reuse identity, distinguish MSP and active cust
         const body = await response.text();
         assert.match(body, /<nav[^>]*aria-label="目次"/);
         assert.doesNotMatch(body, /<script\b/i);
+        assert.match(body, /やりたいことから探す/);
+        assert.match(body, /サンプルデータ/);
+        const images = [...body.matchAll(/<img src="data:image\/png;base64,([A-Za-z0-9+/=]+)" alt="[^"]+"/g)];
+        assert.equal(images.length, 8);
+        for (const [, encoded] of images) {
+          const png = Buffer.from(encoded, 'base64');
+          assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+          assert.ok(png.length > 1000);
+          assert.ok(png.readUInt32BE(16) >= 250);
+          assert.ok(png.readUInt32BE(20) >= 100);
+        }
+        for (const [, target] of body.matchAll(/href="#([^"]+)"/g)) assert.ok(body.includes('id="' + target + '"'), target);
         if (route === admin) {
           assert.match(body, /全体管理者マニュアル/);
           assert.match(body, /href="\/secure-guard-admin.html"/);
@@ -121,7 +133,8 @@ test('Secure Guard manual routes reuse identity, distinguish MSP and active cust
           assert.match(body, /href="\/secure-guard-home.html"/);
           assert.match(body, /ご契約・料金・台数変更・解約のご案内/);
           assert.match(body, /最後の管理者は停止できません/);
-          assert.doesNotMatch(body, /app\.dnsfilter\.com|help\.dnsfilter\.com|仕入|MSP|Organization ID|全体管理者マニュアル/);
+          const visibleBody = body.replace(/data:image\/png;base64,[A-Za-z0-9+/=]+/g, "");
+          assert.doesNotMatch(visibleBody, /app\.dnsfilter\.com|help\.dnsfilter\.com|仕入|MSP|Organization ID|全体管理者マニュアル/);
         }
       } else await response.arrayBuffer();
     }
