@@ -66,7 +66,8 @@ export async function synchronizeManagedOrganizations(
   }
 
   for (const local of existing) {
-    if (local.dnsfilterOrganizationId && !upstreamIds.has(local.dnsfilterOrganizationId)) {
+    // An explicitly suspended customer is retained as history, not an unresolved missing mapping.
+    if (local.status !== 'suspended' && local.dnsfilterOrganizationId && !upstreamIds.has(local.dnsfilterOrganizationId)) {
       needsReview++;
       issues.push({ dnsfilterOrganizationId: local.dnsfilterOrganizationId, code: 'LOCAL_MAPPING_NOT_IN_DNSFILTER' });
     }
